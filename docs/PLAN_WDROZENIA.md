@@ -97,7 +97,7 @@ Każdy etap kończy się buildem, testem na sprzęcie i commitem.
 | 4a | Symulacja GUI na komputerze (LVGL, ten sam kod ekranów) przed implementacją na panelu — ustalone 2026-11-13 | panel | układ L1/L2, pasek alarmów, lista programów zaakceptowane na PC — ✅ 2026-11-13 (`sim/`, kod ekranów w `src/gui/`; nazwy lamp z provisioningu) |
 | 5 | Model + UI odczytu: kafelek L1, ekran grupy L2, alarmy lamp, pasek alarmów, lista programów (cache nazw) | panel | stan zgodny z web GUI lamp, alarm `LAMP_OFFLINE` po odłączeniu lampy — ✅ 2026-11-13 (panel FW 0.5.0, katalog programów z `FT_LIST_REQ` + nazwy z chunku 0 `FT_PROG_REQ`) |
 | 6 | Sterowanie: Auto / Noc / Test, zmiana programu (dialog), stany pending / rejected | panel | macierz testów niżej — ✅ 2026-11-13 (panel FW 0.6.0; przekazywanie programu lampie, która go pobiera; chwilowy rozjazd 5–8 s po zmianie z web GUI lampy) |
-| 7 | Trzecia lampa: provisioning, OTA, dołączenie do grupy | lampy | automatyczne wykrycie na panelu i w lampach, program pobrany — czeka na części i montaż (stan 2026-11-14) |
+| 7 | Trzecia lampa: provisioning, OTA, dołączenie do grupy | lampy | automatyczne wykrycie na panelu i w lampach, program pobrany — ✅ 2026-11-27 po stronie lamp (trzy lampy podłączone, kod wgrany, lampy widzą się nawzajem, programy się synchronizują); po stronie panelu do potwierdzenia: trzecia lampa na L2, komendy grupy z ACK od trzech lamp |
 
 Później (poza etapem 1): wygaszacz, `MANUAL_LEFT_ON`, kolejne węzły, wspólna
 biblioteka i AEAD z migracją lamp.
@@ -117,7 +117,7 @@ Etap 1 można robić równolegle z przeglądem tego planu, bo nie zależy od dec
 | Program skasowany w web GUI w trakcie wyboru na panelu | ACK „odrzucony”, komunikat na panelu, odświeżenie listy | ✅ 2026-11-13 |
 | Restart routera | przerwa w ramkach, po powrocie stan zgodny, bez fałszywych komend | odłożony bez terminu (wróci użytkownik) |
 | Lampa w awarii FRAM | alarm `FRAM_FAIL` na panelu, lampa nie rozsyła programu ani trybu do innych | odłożony bez terminu (wymaga lutowania) |
-| Trzecia lampa | wykryta bez konfiguracji, dostaje bibliotekę programów, reaguje na komendy grupy | etap 7 |
+| Trzecia lampa | wykryta bez konfiguracji, dostaje bibliotekę programów, reaguje na komendy grupy | ✅ 2026-11-27 wykrycie i synchronizacja programów między lampami; komendy grupy z panelu — do sprawdzenia |
 
 ## Do decyzji
 
