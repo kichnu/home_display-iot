@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "gui/gui.h"
+#include "doser/doser_listener.h"
 #include "lamps/lamp_control.h"
 #include "lamps/lamp_listener.h"
 #include "net/network.h"
@@ -26,6 +27,7 @@ constexpr uint32_t LAMPS_GRACE_MS = 60000;  // heartbeats every 15 s: no lamp af
 constexpr uint32_t TIME_GRACE_MS = 120000;
 constexpr uint32_t TOPOFF_GRACE_MS = 60000;  // status every 5 s: none after 60 s = alarm
 constexpr uint32_t THERMO_GRACE_MS = 60000;  // as the top-off node
+constexpr uint32_t DOSER_GRACE_MS = 60000;   // as the top-off node
 // After the last ACK the GUI stays "pending" until the heartbeats show the new state (no mismatch
 // flash in between), at most this long
 constexpr uint32_t CONFIRM_MS = 4000;
@@ -61,15 +63,23 @@ static_assert((int)TH_IDLE == (int)thermo::AS_IDLE && (int)TH_HEATING == (int)th
                   (int)TH_ALARM_HIGH == (int)thermo::AS_ALARM_HIGH &&
                   (int)TH_SENSOR_FAULT == (int)thermo::AS_SENSOR_FAULT && (int)TH_TREND == (int)thermo::AS_TREND_ALARM,
               "GUI thermostat state = protocol state");
+static_assert((int)DZ_RUNNING == (int)doser::DS_RUNNING && (int)DZ_STOPPED == (int)doser::DS_STOPPED &&
+                  (int)DZ_HALTED == (int)doser::DS_HALTED,
+              "GUI doser state = protocol state");
+static_assert((int)DZ_CRIT_NONE == (int)doser::CE_NONE && (int)DZ_CRIT_PUMP_TIMEOUT == (int)doser::CE_PUMP_TIMEOUT &&
+                  (int)DZ_CRIT_FRAM == (int)doser::CE_FRAM && (int)DZ_CRIT_RTC == (int)doser::CE_RTC,
+              "GUI doser critical error = protocol value");
+static_assert(DOSER_CHANNELS == doser::CHANNELS && DOSER_PARAMS == doser::PARAM_SLOTS, "doser slots map 1:1");
 
 // Alarm "since" per condition: per lamp slot, and for the group / panel
 enum LampAlarm { LA_OFFLINE, LA_FRAM, LA_RTC, LA_ORPHAN, LA_COUNT };
 enum PanelAlarm { PA_MISMATCH, PA_NO_LAMPS, PA_WIFI, PA_TIME, PA_TOPOFF_OFFLINE, PA_TOPOFF_NONE, PA_THERMO_OFFLINE,
-                  PA_THERMO_NONE, PA_COUNT };
+                  PA_THERMO_NONE, PA_DOSER_OFFLINE, PA_DOSER_NONE, PA_DOSER_CRIT, PA_COUNT };
 time_t s_lampSince[lamps::MAX_LAMPS][LA_COUNT];
 time_t s_panelSince[PA_COUNT];
 time_t s_topoffSince[TOPOFF_ALARM_COUNT];
 time_t s_thermoSince[THERMO_ALARM_COUNT];
+time_t s_doserFailSince[DOSER_CHANNELS];
 
 Model s_model = {};
 Model s_next = {};
@@ -507,8 +517,84 @@ void fillThermoTile(Model& m) {
     thermoTileLines(tv, t.line1, sizeof(t.line1), t.line2, sizeof(t.line2));
 }
 
+void fillDoser(Model& m) {
+    const doser::Node& n = doser::node();
+    DoserView& d = m.doser;
+    if (!n.have) return;
+    const doser::StatusBody& s = n.st;
+    const doser::Catalog& cat = doser::catalog();
+    d.present = true;
+    d.online = doser::online();
+    d.controls = false;  // commands from stage Z6
+    d.lastSeen = n.lastUtc;
+    copy(d.name, sizeof(d.name), s.name);
+    d.state = s.state <= DZ_HALTED ? s.state : (uint8_t)DZ_HALTED;
+    d.stopped = s.flags & doser::SF_STOPPED;
+    d.critError = d.state == DZ_HALTED ? s.crit_error : (uint8_t)DZ_CRIT_NONE;
+    d.critChannel = s.crit_channel;
+    d.activeChannel = s.active_channel < DOSER_CHANNELS ? (int8_t)s.active_channel : (int8_t)-1;
+    d.activeLeftS = s.active_left_s;
+    d.namesLoaded = cat.notePagesHave == (1u << doser::NOTE_PAGES) - 1;
+    d.paramsLoaded = cat.paramPagesHave == (1u << doser::PARAM_PAGES) - 1;
+    for (int i = 0; i < DOSER_CHANNELS; i++) {
+        const doser::ChStatus& c = s.ch[i];
+        DoserChannel& v = d.ch[i];
+        const char* name = doser::channelName(i);
+        copy(v.name, sizeof(v.name), name ? name : "");
+        v.enabled = c.flags & doser::CF_ENABLED;
+        v.valid = c.flags & doser::CF_VALID;
+        v.dosingDay = c.flags & doser::CF_DOSING_DAY;
+        v.duration = c.flags & doser::CF_DURATION;
+        v.todayX10 = c.today_x10;
+        v.dailyX10 = c.daily_x10;
+        v.done = c.done;
+        v.planned = c.planned;
+        v.failed = c.failed;
+        v.next = c.next_utc;
+    }
+    for (int i = 0; i < DOSER_PARAMS; i++) {
+        if (!(cat.paramPagesHave & (1u << (i / doser::PARAMS_PER_PAGE)))) continue;
+        const doser::ParamEntry& e = cat.params[i];
+        DoserParam& p = d.params[i];
+        p.used = e.flags & doser::PF_USED;
+        if (!p.used) continue;
+        copy(p.name, sizeof(p.name), e.name);
+        copy(p.unit, sizeof(p.unit), e.unit);
+        p.hasLast = e.flags & doser::PF_HAS_LAST;
+        if (p.hasLast) {
+            p.last = e.last;
+            p.lastTime = e.last_utc;
+        }
+        p.hasPrev = e.flags & doser::PF_HAS_PREV;
+        if (p.hasPrev) p.prev = e.prev;
+    }
+    d.pending = DoserPending::None;
+}
+
+// Nearest dose on line 1, doses of the day / Stopped / Halted on line 2 (texts shared with the simulator)
+void fillDoserTile(Model& m) {
+    const DoserView& dv = m.doser;
+    NodeTile& t = m.tiles[m.tileCount++];
+    copy(t.title, sizeof(t.title), "Dozownik");
+    t.hasScreen = true;
+    t.target = Screen::Doser;
+    if (!dv.present || !dv.online) {
+        t.status = Sev::Offline;
+        copy(t.line1, sizeof(t.line1), dv.present ? "Brak łączności" : "Brak danych");
+        return;
+    }
+    Sev worst = Sev::Ok;
+    if (dv.critError != DZ_CRIT_NONE || dv.state == DZ_HALTED) worst = Sev::P1;
+    else
+        for (int i = 0; i < DOSER_CHANNELS; i++)
+            if (dv.ch[i].failed) worst = Sev::P2;
+    t.status = worst;
+    doserTileLines(dv, t.line1, sizeof(t.line1), t.line2, sizeof(t.line2));
+}
+
 void fillTiles(Model& m) {
     fillTopoffTile(m);
+    fillDoserTile(m);
     fillThermoTile(m);
     NodeTile& t = m.tiles[m.tileCount++];
     copy(t.title, sizeof(t.title), "Panel");
@@ -576,6 +662,32 @@ void fillAlarms(Model& m) {
                  (th.muted & THERMO_ALARMS[i].bit) ? " (wyciszony)" : "");
         add(th.online && (th.alarms & THERMO_ALARMS[i].bit), s_thermoSince[i], THERMO_ALARMS[i].prio, "Termostat",
             text, Screen::Thermo);
+    }
+    // Doser: offline = P2 (DOSER_OFFLINE), critical error P1 (cleared only on the node), failed doses P2
+    const DoserView& dz = m.doser;
+    add(dz.present && !dz.online, s_panelSince[PA_DOSER_OFFLINE], Sev::P2, "Dozownik", "brak łączności",
+        Screen::Doser);
+    add(!dz.present && up > DOSER_GRACE_MS && doser::stats().enabled, s_panelSince[PA_DOSER_NONE], Sev::P2,
+        "Dozownik", "brak statusu dozownika", Screen::Doser);
+    {
+        char text[64];
+        switch (dz.critError) {
+            case DZ_CRIT_PUMP_TIMEOUT:
+                snprintf(text, sizeof(text), "pompa CH%u pracowała za długo — kasowanie na dozowniku",
+                         dz.critChannel + 1);
+                break;
+            case DZ_CRIT_FRAM: copy(text, sizeof(text), "awaria FRAM — kasowanie na dozowniku"); break;
+            case DZ_CRIT_RTC: copy(text, sizeof(text), "awaria RTC — kasowanie na dozowniku"); break;
+            default: copy(text, sizeof(text), "błąd krytyczny — kasowanie na dozowniku"); break;
+        }
+        add(dz.online && dz.state == DZ_HALTED, s_panelSince[PA_DOSER_CRIT], Sev::P1, "Dozownik", text, Screen::Doser);
+    }
+    for (int i = 0; i < DOSER_CHANNELS; i++) {
+        char text[64];
+        const DoserChannel& c = dz.ch[i];
+        if (c.name[0]) snprintf(text, sizeof(text), "%s: nieudana dawka (%u)", c.name, c.failed);
+        else snprintf(text, sizeof(text), "CH%d: nieudana dawka (%u)", i + 1, c.failed);
+        add(dz.online && c.failed, s_doserFailSince[i], Sev::P2, "Dozownik", text, Screen::Doser);
     }
     add(!m.wifi && up > WIFI_GRACE_MS, s_panelSince[PA_WIFI], Sev::P2, "Panel", "brak Wi-Fi", Screen::Overview);
     add(!m.timeValid && up > TIME_GRACE_MS, s_panelSince[PA_TIME], Sev::P3, "Panel", "brak czasu (NTP)",
@@ -648,6 +760,7 @@ void build(Model& m) {
     fillPrograms(m);
     fillTopoff(m);
     fillThermo(m);
+    fillDoser(m);
     fillTiles(m);
     fillAlarms(m);
 }
