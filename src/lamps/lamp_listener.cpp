@@ -10,6 +10,7 @@
 #include <sys/time.h>
 
 #include "../net/network.h"
+#include "../doser/doser_listener.h"
 #include "../thermo/thermo_listener.h"
 #include "../topoff/topoff_listener.h"
 #include "lamp_internal.h"
@@ -161,6 +162,10 @@ void handleFrame(const RxItem& it) {
     }
     if (h.magic == thermo::FRAME_MAGIC) {  // thermostat node: same radio, own protocol and key
         thermo::handleFrame(it.mac, it.rssi, it.data, it.len);
+        return;
+    }
+    if (h.magic == doser::FRAME_MAGIC) {  // doser node: same radio, own protocol and key
+        doser::handleFrame(it.mac, it.rssi, it.data, it.len);
         return;
     }
     if (h.magic != FRAME_MAGIC || h.version != FRAME_VERSION) {

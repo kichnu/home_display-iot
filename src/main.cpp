@@ -22,6 +22,7 @@
 #include "gt911.h"
 #include "gui/gui.h"
 #include "lamps/lamp_listener.h"
+#include "doser/doser_listener.h"
 #include "thermo/thermo_listener.h"
 #include "topoff/topoff_listener.h"
 #include "lcd.h"
@@ -101,6 +102,8 @@ void handleSerial() {
             topoff::printStatus();
         } else if (c == 'h') {
             thermo::printStatus();
+        } else if (c == 'd') {
+            doser::printStatus();
         } else if (c && strchr("ASPXELKDY", c)) {
             topoffTest(c);
         } else if (c && strchr("UVMRHJFGOQZ", c)) {
@@ -122,7 +125,7 @@ void setup() {
     Serial.begin(115200);
     uint32_t t0 = millis();
     while (!Serial && millis() - t0 < 1500) delay(10);
-    Serial.println("\n=== home_display-iot " PANEL_FW_VERSION ": stage 6 + D5 + T5 (GUI, lamps, top-off, thermostat control) ===");
+    Serial.println("\n=== home_display-iot " PANEL_FW_VERSION ": stage 6 + D5 + T5 + Z3 (GUI, lamps, top-off, thermostat control, doser listener) ===");
     Serial.printf("Chip %s rev %d, PSRAM %u B\n", ESP.getChipModel(), ESP.getChipRevision(), ESP.getPsramSize());
 
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQ_HZ);
@@ -155,6 +158,7 @@ void setup() {
     lamps::begin();
     topoff::begin();
     thermo::begin();
+    doser::begin();
     printMemory();
 }
 
@@ -163,6 +167,7 @@ void loop() {
     lamps::update();
     topoff::update();
     thermo::update();
+    doser::update();
     app::update();
     ui::update();
     gui::update();
