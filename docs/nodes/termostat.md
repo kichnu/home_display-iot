@@ -1,6 +1,6 @@
 # TERMOSTAT — lista punktów
 
-Projekt: `thermo_control-iot` (commit `7746a4b`), Waveshare ESP32-S3-Pico, 192.168.10.4.
+Projekt: `thermo_control-iot` (commit `8bbf647`, FW 1.2.0), Waveshare ESP32-S3-Pico, 192.168.10.4.
 Wersja 1: 2026-10-25 — propozycja z ekstrakcji kodu, do przeglądu.
 
 Sterowanie temperaturą akwarium 240 l: grzałka przez SSR (on/off z histerezą), wentylator PWM (rampa od
@@ -13,7 +13,7 @@ Sterowanie temperaturą akwarium 240 l: grzałka przez SSR (on/off z histerezą)
 | STS35 (I2C) | temperatura wody, odczyt co 15 s, retry 3× | `hardware/temp_sensor.*` |
 | SSR grzałki | aktuator on/off | `isHeaterOn()`, `setHeaterOn/Off()` |
 | Wentylator PWM | aktuator 0–100 %, min. `fan_min_pct` | `setFanSpeed()` |
-| Licznik energii (impulsy) | kWh dziś / razem, moc W | `hardware/energy_meter.*` |
+| Licznik energii (impulsy) | kWh ostatnich 24 pełnych godzin (od FW 1.2.0), razem, moc W | `hardware/energy_meter.*` |
 | Buzzer | ALARM / WARNING | |
 | DS3231, FRAM SPI | czas, konfiguracja, historia, alarmy | |
 
@@ -39,7 +39,7 @@ Sterowanie temperaturą akwarium 240 l: grzałka przez SSR (on/off z histerezą)
 | 21 | `target_temp` | Temp. zadana | SP | FIX1 | RW | °C | 22,0–30,0 / 0,1 ? | tak | 1 | zm | MVP | zakres w firmware niewalidowany — do dodania |
 | 22 | `service_remaining` | Serwis jeszcze | RO | INT | RO | s | | tak | | zm | MVP | `auto_enable_remaining_s` |
 | 23 | `sensor_fault_reset` | Kasuj awarię czujnika | AC | ACTION | X | | | tak | 1 | | MVP | `/api/reset-sensor-fault` |
-| 24 | `energy_today` | Energia dziś | RO | FIX2 | RO | kWh | | tak | | 60s | MVP | `energy_kwh_today` |
+| 24 | `energy_24h` | Energia 24 h | RO | FIX2 | RO | kWh | | tak | | 1 h | MVP | `energy_24h_wh` w `TH_STATUS` (FW 1.2.0); zastępuje „energia dziś” (2026-11-27, T6) |
 | 25 | `power` | Moc | RO | INT | RO | W | | web | | 15s | później | `getPowerWatt()` |
 | 26 | `energy_total` | Energia razem | RO | FIX1 | RO | kWh | | web | | 60s | później | `/api/energy` |
 | 27 | `heat_hyst` | Histereza grzania | CF | FIX1 | RW | °C | ≥ 0,1 | web | 1 | zm | później | |
@@ -54,7 +54,7 @@ Sterowanie temperaturą akwarium 240 l: grzałka przez SSR (on/off z histerezą)
 | 36 | `temp_offset` | Kalibracja | CF | FIX1 | RW | °C | | web | 1 | zm | później | |
 
 Tylko web GUI: testy grzałki i wentylatora (`/api/test/*`), historia godzinowa i dobowa, log alarmów,
-`pulses_per_kwh`, kasowanie liczników energii (dzień / razem z PIN-em), seed / clear historii.
+`pulses_per_kwh`, kasowanie liczników energii (od FW 1.2.0 tylko API — karta Energy usunięta), seed / clear historii.
 
 ## Alarmy
 

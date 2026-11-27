@@ -1,15 +1,17 @@
 # Plan wdrożenia panelu — etap 3: termostat
 
-Stan: 2026-11-16, etap zamknięty (T0–T5); dwa scenariusze T5 sprawdzone tylko w symulatorze — niżej.
+Stan: 2026-11-27 — T0–T5 zamknięte (dwa scenariusze T5 sprawdzone tylko w symulatorze — niżej). Otwarty T6: energia
+ostatnich 24 h na panelu (termostat FW 1.2.0 nadaje ją w statusie od 2026-11-16).
 
 Kontekst: `docs/nodes/termostat.md` (lista punktów v1), `docs/PLAN_DOLEWKA.md` (wzorzec: transport, etapy,
 pending/ACK), `~/dev-knowledge/esp32/espnow-sync.md`. Projekt węzła: `thermo_control-iot` (ESP32-S3,
-192.168.10.4, commit `7746a4b`).
+192.168.10.4, FW 1.2.0, commit `8bbf647`).
 
 ## Zakres (ustalenia 2026-11-15)
 
-Na panelu: odczyty z karty „System Status” web GUI (bez energii) i wszystkie elementy karty „System Control”.
-Bez wykresów, bez energii, bez ustawień algorytmu (te zostają w web GUI).
+Na panelu: odczyty z karty „System Status” web GUI i wszystkie elementy karty „System Control”. Bez wykresów i bez
+ustawień algorytmu (te zostają w web GUI). Energia: tylko zużycie ostatnich 24 h (zmiana 2026-11-27, T6) — w tej
+postaci jest teraz w karcie statusu web GUI („Last 24H”, kWh z 2 miejscami).
 
 | Funkcja | Na panelu | Źródło w węźle |
 |---|---|---|
@@ -17,13 +19,15 @@ Bez wykresów, bez energii, bez ustawień algorytmu (te zostają w web GUI).
 | Stan algorytmu | Czuwa / Grzeje / Chłodzi / Za zimno / Za ciepło / Awaria czujnika / Grzałka nieskuteczna | `AlgorithmState` |
 | Grzałka, wentylator | kontrolki stanu zawsze widoczne: grzałka ON/OFF, wentylator ON/OFF + % | `isHeaterOn()`, `getFanSpeedPct()` |
 | Alarmy | pasek alarmów + lista na L2 | `alarm_flags`, `sensor_fault_latched`, `hw_alarm` |
+| Energia 24 h | tylko odczyt, kWh z 2 miejscami (jak web GUI); „—” bez statusu termostatu | `getEnergyWh24h()` → `energy_24h_wh` |
 | Auto ⇄ Serwis | przełącznik bez dialogu (jak dolewka), w Serwisie odliczanie do Auto (15 min) | `system-toggle` → idempotentny `SET_MODE` |
 | Wycisz alarm | przycisk, bez dialogu, aktywny tylko przy `TEMP_LOW` / `TEMP_HIGH` | `muteActiveAlarms()` |
 | Kasuj awarię czujnika | przycisk z dialogiem (safety 1) | `resetSensorFaultLatch()` |
 | Grzałka ręcznie | przełącznik ON/OFF, tylko w Serwisie | `/api/test/heater` |
 | Wentylator ręcznie | przełącznik ON/OFF + krok ▼▲ 5 %, tylko w Serwisie | `/api/test/fan` |
 
-Poza panelem: energia (dziś / razem / moc, kasowanie liczników), wykresy i historia, log alarmów, ustawienia
+Poza panelem: pozostała energia (razem, moc, kasowanie liczników — w termostacie tylko API, karta Energy usunięta
+z web GUI 2026-11-16), wykresy i historia, log alarmów, ustawienia
 algorytmu (`/api/thermo-config`), PIN-lock, seed/clear historii.
 
 ## Transport
@@ -34,7 +38,7 @@ z kluczem z hasła Wi-Fi i kontekstem `THERMO-ESPNOW-v1:`, nonce dla komend. W p
 
 | Ramka | Kierunek | Treść |
 |---|---|---|
-| `TH_STATUS` | termostat → broadcast, co 5 s + od razu po zmianie | nazwa, fw, temp ×100, `algo_state`, flaga „bufor” (kolor temp.), grzałka, wentylator %, bufor, bity alarmów, alarm wyciszony, latch czujnika, Serwis + sekundy do Auto, `cmd_nonce`, UTC |
+| `TH_STATUS` | termostat → broadcast, co 5 s + od razu po zmianie | nazwa, fw, temp ×100, `algo_state`, flaga „bufor” (kolor temp.), grzałka, wentylator %, bufor, bity alarmów, alarm wyciszony, latch czujnika, Serwis + sekundy do Auto, `cmd_nonce`, UTC; od FW 1.2.0 `energy_24h_wh` (u32, 74 B — starsze panele czytały 70 B) |
 | `TH_CMD` | panel → termostat | `cmd_id`, `cmd_nonce`, komenda, argument |
 | `TH_ACK` | termostat → panel | `cmd_id`, wynik, wartość faktyczna, alarmy po komendzie |
 
@@ -50,6 +54,17 @@ algorytm nie sprawdzał czujnika:
 2. Wykrywanie awarii czujnika także w Serwisie: zatrzask, grzałka OFF, buzzer (ręczny wentylator zostaje).
 3. W Serwisie ręczna grzałka wyłączana powyżej progu `TEMP_HIGH` (bez flagi alarmu — alarmy temperatury liczy Auto).
 
+## Energia ostatnich 24 h (termostat 2026-11-16)
+
+Termostat FW 1.2.0 (`71e6dbf`, wygląd `8bbf647`): energia każdej pełnej godziny UTC w Wh w jednym z 24 slotów FRAM
+(0x1BA0); suma ostatnich 24 pełnych godzin zmienia się raz na godzinę. Licznik impulsów z początku godziny jest
+w FRAM, więc restart w trakcie godziny (OTA, północ, odzyskanie sprzętu) nie gubi energii. Udostępnione jako
+`energy_24h_kwh` w `/api/status` i `/api/energy` oraz `energy_24h_wh` w `TH_STATUS`. Web GUI: znacznik „Last 24H”
+w pionowym bloku obok temperatury (z grzałką, wentylatorem, alarmami); karta Energy usunięta.
+
+W panelu: struktura `StatusBody` już ma pole (`17337e9`), listener wymaga pełnych 74 B (termostat < 1.2.0 byłby
+odrzucany — nie dotyczy, termostat jest na 1.2.0). Brakuje modelu i wyświetlania (T6).
+
 ## Ekrany
 
 - Kafelek L1 „Termostat”: temperatura (duża), linia 2: stan / „Serwis · Auto za N min”; kolor wg najgorszego alarmu,
@@ -57,6 +72,8 @@ algorytm nie sprawdzał czujnika:
 - Ekran L2: podsumowanie (status, pierwszy alarm, stan) · duża temperatura z grzałką i wentylatorem · rząd 1:
   Auto, Serwis, Wycisz alarm, Kasuj awarię czujnika · rząd 2 (aktywny tylko w Serwisie): Grzałka ON/OFF,
   Wentylator ON/OFF, ▼ % ▲.
+- T6 (decyzja 2026-11-27): tylko na L2 — pod kontrolkami grzałki i wentylatora wiersz „Ostatnie 24 h: 1,23 kWh”
+  (jak pionowy blok w web GUI); kafelek L1 bez zmian.
 - Każdy przycisk: „wysłano” do ACK i następnego statusu, potem toast z wynikiem (jak dolewka).
 
 ## Alarmy na panelu
@@ -89,6 +106,7 @@ rośnie o ~1 co 5 s. Poprawka w lampach (obcy `magic` ignorowany) — razem z ko
 | T3 | Adapter `src/thermo/` + dane na żywo, `THERMO_OFFLINE` | panel | stan zgodny z web GUI, alarm po odłączeniu; pamięć (Serial `i`) po dodaniu czcionki 96 px — ✅ 2026-11-16 (panel FW 0.9.0; heap internal 82,5 KB wolne, min 77,3 KB; alarm HW termostatu jako P1 na pasku, znika po Acknowledge) |
 | T4 | `TH_CMD` / `TH_ACK` w termostacie + klawisze testowe Serial panelu | termostat + panel | komendy, powtórka bez ponownego wykonania, `STALE_NONCE` — ✅ 2026-11-16 (termostat FW 1.1.0, panel FW 0.10.0; reguły bezpieczeństwa w sterowniku, patrz Transport) |
 | T5 | Sterowanie z ekranu | panel | macierz testów niżej — ✅ 2026-11-16 (panel FW 0.11.0) |
+| T6 | Energia 24 h: model (`energy_24h_wh`), wiersz na L2 w symulatorze, potem na sprzęcie | panel | wartość = „Last 24H” w web GUI; rośnie / zmienia się co pełną godzinę i nie spada po restarcie termostatu (log `EnergyMeter: last 24 h … Wh`) |
 
 ## Testy (T5)
 
@@ -111,3 +129,4 @@ rośnie o ~1 co 5 s. Poprawka w lampach (obcy `magic` ignorowany) — razem z ko
    zawsze widoczne.
 3. ~~Sterowanie ręczne~~ (2026-11-15): bez dialogu (tylko w Serwisie).
 4. ~~`SERVICE_MODE`~~ (2026-11-15): tylko kolor kafelka, nie alarm.
+5. ~~Energia 24 h~~ (2026-11-27): tylko na ekranie termostatu (L2), kafelek L1 bez zmian.
