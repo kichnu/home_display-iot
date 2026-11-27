@@ -57,10 +57,10 @@ Tile makeTile(lv_obj_t* grid, int index, const char* title) {
     lv_obj_align(t.icon, LV_ALIGN_RIGHT_MID, 0, 0);
 
     t.line1 = label(t.obj, fonts().body, C_TEXT, "");
-    lv_obj_set_width(t.line1, lv_pct(100));
+    lv_obj_set_size(t.line1, lv_pct(100), lv_font_get_line_height(fonts().body));  // one line, cut with "…"
     lv_label_set_long_mode(t.line1, LV_LABEL_LONG_DOT);
     t.line2 = label(t.obj, fonts().small, C_MUTED, "");
-    lv_obj_set_width(t.line2, lv_pct(100));
+    lv_obj_set_size(t.line2, lv_pct(100), lv_font_get_line_height(fonts().small));
     lv_label_set_long_mode(t.line2, LV_LABEL_LONG_DOT);
     return t;
 }
