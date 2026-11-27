@@ -127,6 +127,10 @@ Etap 1 można robić równolegle z przeglądem tego planu, bo nie zależy od dec
       (online, RSSI, FW, błędne ramki), ustawienia ekranu (czas wygaszacza, wyłączenie podświetlenia — stan
       „wyłączony” z notatki ustaleń jeszcze nie zrobiony, godziny nocne) i restart panelu. Otwarte też: po
       wybudzeniu ekran główny czy ostatnia strona.
+- [ ] Propozycja na przyszłość (2026-11-27): pokazać na panelu aktualne lokalne IP każdego węzła IoT (lampy, dolewka,
+      termostat, dozownik, kolejne), np. w tabeli łączności węzłów pod kafelkiem „Panel” albo na ekranach węzłów.
+      Dane już są: IP idzie w heartbeacie lamp i w statusie dolewki, termostatu i dozownika (pole `ip`); panel loguje
+      je dziś tylko w Serial (`l`, `t`, `h`, `d`). Miejsce w GUI do ustalenia razem z przeznaczeniem kafelka „Panel”.
 
 - [x] Test light: 50 % na wszystkich kanałach — to samo co `TEST_START_V` lampy przy starcie Testu z web GUI
       (2026-11-13).
