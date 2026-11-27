@@ -5,7 +5,8 @@ Stan: 2026-11-27 — Z0–Z1 zamknięte, Z2 w kodzie dozownika (2026-11-22), tes
 Przekaźnik master jeszcze niezamontowany. Zmiany web GUI dozownika z 2026-11-22
 przeniesione do planu (sekcja „Zmiany w dozowniku po Z0”); pytania 9–11 rozstrzygnięte 2026-11-27 (m.in. nazwy
 kanałów / notatki tylko do odczytu na panelu). Z3 zamknięty 2026-11-27 (dozownik nadaje status i katalog, panel
-0.12.0 odbiera; wartości zgodne z web GUI). Z4 zamknięty 2026-11-27 (ekrany w symulatorze zaakceptowane). Z5 zamknięty 2026-11-27 (panel 0.13.0: dane na żywo zgodne z web GUI, `DOSER_OFFLINE`). Z6 zamknięty 2026-11-27 (komendy przez Serial panelu). Następny etap: Z7.
+0.12.0 odbiera; wartości zgodne z web GUI). Z4 zamknięty 2026-11-27 (ekrany w symulatorze zaakceptowane). Z5 zamknięty 2026-11-27 (panel 0.13.0: dane na żywo zgodne z web GUI, `DOSER_OFFLINE`). Z6 zamknięty 2026-11-27 (komendy przez Serial panelu). Z7 zamknięty 2026-11-27 (panel 0.15.0: STOP / Wznów i wpis pomiaru z ekranu); odłożone testy: STOP w dawce
+z harmonogramu i przy błędzie krytycznym. Etap dozownika zamknięty.
 
 Kontekst: `docs/nodes/dozownik.md` (lista punktów v2), `docs/PLAN_DOLEWKA.md` i `docs/PLAN_TERMOSTAT.md` (wzorzec:
 transport, etapy, pending/ACK, reguły w sterowniku), `~/dev-knowledge/esp32/espnow-sync.md`. Projekt węzła:
@@ -200,22 +201,22 @@ Uwaga: komentarze w dozowniku są po polsku (CLAUDE.md projektu) — nowe po ang
 | Z4 | Ekrany w symulatorze: kafelek, tabela (nazwa kanału z puli, tylko odczyt), stop / wznów, tracker z klawiaturą numeryczną | panel | układ zaakceptowany na PC — ✅ 2026-11-27 (`scr_doser.cpp`: tabela dnia, po prawej duży Tracker i STOP / Wznów na dole; tracker w 2 kolumnach z wiekiem i strzałką trendu, klawiatura numeryczna w oknie; kafelek: „HH:MM · nazwa”, „n/m dawek dziś”; bit `SF_STOPPED` w statusie — STOP widoczny także przy błędzie krytycznym) |
 | Z5 | Adapter `src/doser/`, dane na żywo, katalog, `DOSER_OFFLINE`, pamięć (Serial `i`) po klawiaturze numerycznej i czcionce z polskimi znakami | panel | stan zgodny z web GUI, alarm po odłączeniu — ✅ 2026-11-27 (panel 0.13.0: kafelek, tabela dnia, tracker na żywo; alarmy `DOSER_OFFLINE`, błąd krytyczny P1, nieudane dawki P2; heap internal 105 KB wolne, min 101 KB; dozownik z `SF_STOPPED` wgrany) |
 | Z6 | `DS_CMD` / `DS_ACK` w dozowniku + klawisze testowe Serial panelu | dozownik + panel | komendy, powtórka bez ponownego wykonania, `STALE_NONCE` — ✅ 2026-11-27 (panel 0.14.0, klawisze Serial `B` STOP, `N` RESUME, `W` / `T` PARAM_ADD, `C` powtórka, `I` stary nonce: STOP / RESUME OK, powtórka STOP i PARAM_ADD — ta sama odpowiedź, jeden rekord; RESUME ze starym nonce `STALE_NONCE`, szablon spoza zakresu `BAD_SLOT`. STOP wykonywany także ze starym nonce i zastępuje czekającą komendę — safety 0. ACK RESUME pokazuje jeszcze stan sprzed wykonania w `loop()`, wynik w następnym statusie) |
-| Z7 | Sterowanie z ekranu | panel | macierz testów niżej |
+| Z7 | Sterowanie z ekranu | panel | macierz testów niżej — ✅ 2026-11-27 (panel 0.15.0) |
 
 ## Testy (Z7)
 
 | Scenariusz | Oczekiwane | Wynik |
 |---|---|---|
-| Stop w trakcie dawki z harmonogramu | pompa i master relay off < 1 s, Wstrzymany, event przerwany, web GUI zgodne | |
-| Stop w trakcie dawki ręcznej / kalibracji / pracy ciągłej z web GUI | pompa stop, Wstrzymany | |
-| Stop przy błędzie krytycznym | przyjęty (przekaźniki off), błąd zostaje | |
-| Restart dozownika po stopie | dalej Wstrzymany | |
-| Wznów | dialog, master relay on, harmonogram działa jak po dzisiejszym włączeniu z web GUI; przy błędzie krytycznym odmowa `HALTED` | |
-| Nazwa kanału z polskimi znakami zmieniona w web GUI | panel pokazuje nową nazwę po zmianie `notes_rev` | |
-| Kanał bez nazwy | „bez nazwy” w tabeli, zgodnie z web GUI | |
-| Pomiar z panelu | rekord w web GUI z czasem RTC, ostatnia wartość na panelu | |
-| Utracony ACK (ponowienie `PARAM_ADD`) | jeden rekord, nie dwa | |
-| Dozownik offline | `DOSER_OFFLINE` ≤ 15 s, sterowanie zablokowane | |
+| Stop w trakcie dawki z harmonogramu | pompa i master relay off < 1 s, Wstrzymany, event przerwany, web GUI zgodne | odłożony (trzeba trafić w porę dawki; jak test 3 z Z2) |
+| Stop w trakcie dawki ręcznej / kalibracji / pracy ciągłej z web GUI | pompa stop, Wstrzymany | ✅ 2026-11-27 (kalibracja / Hold to Run; master relay niezamontowany) |
+| Stop przy błędzie krytycznym | przyjęty (przekaźniki off), błąd zostaje | odłożony (wymaga wywołania błędu; jak testy 7–8 z Z2) |
+| Restart dozownika po stopie | dalej Wstrzymany | ✅ 2026-11-27 |
+| Wznów | dialog, master relay on, harmonogram działa jak po dzisiejszym włączeniu z web GUI; przy błędzie krytycznym odmowa `HALTED` | ✅ 2026-11-27 (bez błędu krytycznego; `HALTED` odłożony z testem wyżej) |
+| Nazwa kanału z polskimi znakami zmieniona w web GUI | panel pokazuje nową nazwę po zmianie `notes_rev` | ✅ 2026-11-27 |
+| Kanał bez nazwy | „bez nazwy” w tabeli, zgodnie z web GUI | ✅ 2026-11-27 |
+| Pomiar z panelu | rekord w web GUI z czasem RTC, ostatnia wartość na panelu | ✅ 2026-11-27 |
+| Utracony ACK (ponowienie `PARAM_ADD`) | jeden rekord, nie dwa | ✅ 2026-11-27 (Z6, klawisz `C`) |
+| Dozownik offline | `DOSER_OFFLINE` ≤ 15 s, sterowanie zablokowane | ✅ 2026-11-27 |
 
 ## Pytania
 
