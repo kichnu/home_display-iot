@@ -253,15 +253,17 @@ void resumeOk() {
 
 void onStop(lv_event_t*) {
     const DoserView& d = dv();
-    if (!dCtl() || dBusy()) return;
+    if (!dCtl()) return;
     if (d.stopped) {
+        if (dBusy()) return;
         confirm("Wznowić dozowanie?",
                 "Przekaźnik główny i harmonogram włączą się ponownie. Dawki z czasu wstrzymania — tak jak po "
                 "ponownym włączeniu harmonogramu w web GUI.",
                 "Wznów", resumeOk);
         return;
     }
-    g.cmd->doserStop();  // safety 0: no confirmation
+    if (d.pending == DoserPending::Stop) return;
+    g.cmd->doserStop();  // safety 0: no confirmation, also replaces a command still waiting
 }
 
 void onTracker(lv_event_t*) { navigate(Screen::DoserTracker); }
@@ -356,12 +358,13 @@ void refreshControls() {
     setSent(s_btnStop, pendingStop || pendingResume);
     // STOP in every state (also with a critical error); Resume refused by the node while halted
     bool halted = d.critError != DZ_CRIT_NONE;
-    setEnabled(s_btnStop, c && (!dBusy() || pendingStop || pendingResume) && !(stopped && halted));
+    // STOP always (also over a waiting command); Resume only without another command in flight
+    setEnabled(s_btnStop, c && !(stopped && halted) && (!stopped || !dBusy() || pendingResume));
     setEnabled(s_btnTracker, d.present);
 
     const char* hint = "";
     if (!on) hint = "";
-    else if (!d.controls) hint = "Sterowanie w kolejnym etapie";
+    else if (!d.controls) hint = "Sterowanie niedostępne (brak klucza w tym buildzie)";
     else if (stopped && halted) hint = "Wznowienie po skasowaniu błędu na dozowniku";
     else if (stopped) hint = "Harmonogram wstrzymany";
     else if (d.state == DZ_HALTED) hint = "Kasowanie błędu tylko na dozowniku";
@@ -530,7 +533,7 @@ void onRow(lv_event_t* e) {
     const DoserView& d = dv();
     if (!d.params[t].used) return;
     if (!dCtl()) {
-        toast(dOnline() ? "Wpis pomiaru w kolejnym etapie" : "Dozownik offline — wpis niemożliwy", Sev::P2);
+        toast(dOnline() ? "Wpis niedostępny (brak klucza w tym buildzie)" : "Dozownik offline — wpis niemożliwy", Sev::P2);
         return;
     }
     if (dBusy()) return;

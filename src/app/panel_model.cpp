@@ -285,6 +285,96 @@ void trackThermo() {
     thermoResultToast(c);
 }
 
+// Doser command from the GUI (stage Z7): same flow as the thermostat; the result waits for the status
+// (STOP / RESUME finish in the node's loop) or, for a measurement, for the refreshed tracker catalog.
+struct DoserTracker {
+    bool on;
+    DoserPending kind;
+    uint8_t tmpl;
+    float value;
+    uint32_t seenFinished;
+    uint32_t ackedMs;      // command finished (ACK or none); 0 = still waiting
+    uint32_t statusCount;  // node().count at ackedMs
+} s_doser = {};
+
+void doserSend(DoserPending kind, uint8_t cmd, uint8_t tmpl, float value) {
+    if (!doser::sendCommand(cmd, tmpl, value)) {
+        toast(doser::online() ? "Nie wysłano: poprzednie polecenie dozownika w toku" : "Nie wysłano: dozownik offline",
+              Sev::P2);
+        return;
+    }
+    s_doser.on = true;
+    s_doser.kind = kind;
+    s_doser.tmpl = tmpl;
+    s_doser.value = value;
+    s_doser.seenFinished = doser::command().finished;
+    s_doser.ackedMs = 0;
+    s_lastBuildMs = 0;  // show "pending" at once
+}
+
+void doserResultToast(const doser::Command& c) {
+    if (c.state != doser::CmdState::Acked) return toast("Dozownik: brak potwierdzenia — sprawdź stan", Sev::P2);
+    const doser::AckBody& a = c.ack;
+    char msg[96];
+    switch (a.result) {
+        case doser::ACK_OK: break;
+        case doser::ACK_HALTED: return toast("Dozownik odrzucił: błąd krytyczny — kasowanie na dozowniku", Sev::P2);
+        case doser::ACK_BAD_SLOT: return toast("Dozownik odrzucił: nie ma takiego parametru", Sev::P2);
+        case doser::ACK_BAD_VALUE: return toast("Dozownik odrzucił: niepoprawna wartość", Sev::P2);
+        case doser::ACK_FRAM_ERROR: return toast("Dozownik: błąd zapisu FRAM — pomiar nie zapisany", Sev::P1);
+        case doser::ACK_BUSY: return toast("Dozownik zajęty — spróbuj ponownie", Sev::P2);
+        case doser::ACK_STALE_NONCE: return toast("Dozownik odrzucił: nieaktualne polecenie — spróbuj ponownie", Sev::P2);
+        default:
+            snprintf(msg, sizeof(msg), "Dozownik odrzucił polecenie (%s)", doser::ackName(a.result));
+            return toast(msg, Sev::P2);
+    }
+    switch (c.body.cmd) {
+        case doser::CMD_STOP: return toast("Dozownik: STOP — pompy i przekaźnik główny wyłączone");
+        case doser::CMD_RESUME: return toast("Dozownik: dozowanie wznowione");
+        case doser::CMD_PARAM_ADD: {
+            const doser::ParamEntry& p = doser::catalog().params[c.body.tmpl < doser::PARAM_SLOTS ? c.body.tmpl : 0];
+            char v[16];
+            snprintf(v, sizeof(v), "%.2f", c.body.value);
+            char* dot = strchr(v, '.');
+            if (dot) {
+                char* e = v + strlen(v) - 1;
+                while (e > dot && *e == '0') *e-- = '\0';
+                if (e == dot) *e = '\0';
+                else *dot = ',';
+            }
+            snprintf(msg, sizeof(msg), "Dozownik: zapisano %s %s %s", p.name, v, p.unit);
+            return toast(msg);
+        }
+        default: return;
+    }
+}
+
+void trackDoser() {
+    if (!s_doser.on) return;
+    const doser::Command& c = doser::command();
+    if (c.finished == s_doser.seenFinished) return;
+    if (c.state == doser::CmdState::Waiting) {  // replaced by a STOP: that one is tracked now
+        s_doser.on = false;
+        return;
+    }
+    if (!s_doser.ackedMs) {
+        s_doser.ackedMs = millis() | 1;
+        s_doser.statusCount = doser::node().count;
+    }
+    // Keep "pending" until the node shows the result (no flash of the old state)
+    bool shown;
+    if (c.body.cmd == doser::CMD_PARAM_ADD)
+        shown = doser::paramsCurrent() && doser::node().st.params_rev == c.ack.params_rev;
+    else
+        shown = doser::node().count != s_doser.statusCount;
+    if (c.state == doser::CmdState::Acked && c.ack.result == doser::ACK_OK && !shown &&
+        millis() - s_doser.ackedMs < CONFIRM_MS)
+        return;
+    s_doser.on = false;
+    s_lastBuildMs = 0;
+    doserResultToast(c);
+}
+
 class PanelCommands : public Commands {
 public:
     void setMode(uint8_t mode) override {
@@ -329,10 +419,12 @@ public:
         s_thermo.fan = pct;
         thermoSend(ThermoPending::Fan, thermo::CMD_FAN, pct);
     }
-    // Doser commands come in stage Z6 (DoserView::controls stays false until then)
-    void doserStop() override {}
-    void doserResume() override {}
-    void doserParamAdd(uint8_t, float) override {}
+    // Doser: STOP replaces a command still waiting (safety 0), the node checks every rule itself
+    void doserStop() override { doserSend(DoserPending::Stop, doser::CMD_STOP, 0, 0); }
+    void doserResume() override { doserSend(DoserPending::Resume, doser::CMD_RESUME, 0, 0); }
+    void doserParamAdd(uint8_t tmpl, float value) override {
+        doserSend(DoserPending::Param, doser::CMD_PARAM_ADD, tmpl, value);
+    }
 
 private:
     static void refused() {
@@ -525,7 +617,7 @@ void fillDoser(Model& m) {
     const doser::Catalog& cat = doser::catalog();
     d.present = true;
     d.online = doser::online();
-    d.controls = false;  // commands from stage Z6
+    d.controls = doser::stats().enabled;  // key derived (stage Z7)
     d.lastSeen = n.lastUtc;
     copy(d.name, sizeof(d.name), s.name);
     d.state = s.state <= DZ_HALTED ? s.state : (uint8_t)DZ_HALTED;
@@ -568,7 +660,8 @@ void fillDoser(Model& m) {
         p.hasPrev = e.flags & doser::PF_HAS_PREV;
         if (p.hasPrev) p.prev = e.prev;
     }
-    d.pending = DoserPending::None;
+    d.pending = s_doser.on ? s_doser.kind : DoserPending::None;
+    d.pendingParam = s_doser.tmpl;
 }
 
 // Nearest dose on line 1, doses of the day / Stopped / Halted on line 2 (texts shared with the simulator)
@@ -771,6 +864,7 @@ void update() {
     trackCommand();
     trackTopoff();
     trackThermo();
+    trackDoser();
     if (s_lastBuildMs && millis() - s_lastBuildMs < REBUILD_MS) return;
     s_lastBuildMs = millis();
     build(s_next);
