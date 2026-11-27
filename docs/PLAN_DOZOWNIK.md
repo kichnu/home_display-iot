@@ -1,40 +1,44 @@
 # Plan wdrożenia panelu — etap 4: dozownik
 
-Stan: 2026-11-17, etap Z0 zamknięty — plan zaakceptowany.
+Stan: 2026-11-27 — Z0–Z2 zamknięte (Z1 2026-11-17, Z2 2026-11-22 w dozowniku). Zmiany web GUI dozownika z 2026-11-22
+przeniesione do planu (sekcja „Zmiany w dozowniku po Z0”); pytania 9–11 rozstrzygnięte 2026-11-27 (m.in. nazwy
+kanałów / notatki tylko do odczytu na panelu). Następny etap: Z3.
 
 Kontekst: `docs/nodes/dozownik.md` (lista punktów v2), `docs/PLAN_DOLEWKA.md` i `docs/PLAN_TERMOSTAT.md` (wzorzec:
 transport, etapy, pending/ACK, reguły w sterowniku), `~/dev-knowledge/esp32/espnow-sync.md`. Projekt węzła:
-`dosing_system-iot` (XIAO ESP32-S3, 192.168.10.3, FW 4.0.0, commit `821d308`).
+`dosing_system-iot` (XIAO ESP32-S3, 192.168.10.3, FW 4.0.0 — wersja nie podbita po Z1/Z2, commit `96b3349`).
 
 ## Zakres (ustalenia 2026-11-17)
 
-Panel pokazuje plan dnia wszystkich kanałów, a steruje tylko trzema rzeczami: stop awaryjny, notatki (pełna
-edycja), tracker parametrów (wpis pomiaru). Harmonogram, dawki, kalibracja, dawka ręczna, praca ciągła pompy,
+Panel pokazuje plan dnia wszystkich kanałów (z nazwami), a steruje tylko dwiema rzeczami: stop awaryjny i tracker
+parametrów (wpis pomiaru). Edycja notatek / nazw kanałów usunięta z panelu 2026-11-27 (od 2026-11-22 notatka
+wybrana dla kanału jest jego nazwą, a w web GUI jej zmiana jest za PIN-em i Save). Harmonogram, dawki, kalibracja, dawka ręczna, praca ciągła pompy,
 szablony parametrów i historia pomiarów zostają w web GUI.
 
 | Funkcja | Na panelu | Źródło w węźle |
 |---|---|---|
 | Tabela kanałów | wiersz = włączony kanał; kolumny niżej; wyłączone kanały zwinięte do jednej linii | `ChannelConfig`, `ChannelDailyState`, `ChannelCalculated` |
 | Dozowanie teraz | wyróżniony wiersz + odliczanie | `activeChannel`, `activeRemainingMs` |
-| Stan dozownika | Pracuje / Wstrzymany (stop) / Zatrzymany (błąd krytyczny) | `schedulerEnabled`, `systemHalted`, `CriticalErrorState` |
-| Stop awaryjny | duży przycisk zawsze aktywny, bez dialogu (safety 0) | nowe `emergencyStop()` |
-| Wznów | po stopie, z dialogiem (safety 1); nieaktywny przy błędzie krytycznym | `dosingScheduler.setEnabled(true)` |
-| Notatki | pełna edycja puli 12 notatek (klawiatura ekranowa), przypisanie notatki do kanału, „bez notatki” | `SharedNotes` |
+| Stan dozownika | Pracuje / Wstrzymany (stop) / Zatrzymany (błąd krytyczny) | `isDoserStopped()`, `systemHalted`, `CriticalErrorState` |
+| Stop awaryjny | duży przycisk zawsze aktywny, bez dialogu (safety 0) | `cmdEmergencyStop()` (Z2) |
+| Wznów | po stopie, z dialogiem (safety 1); nieaktywny przy błędzie krytycznym | `cmdResume()` (Z2) |
+| Nazwy kanałów | tylko odczyt: tekst z puli wybrany dla kanału; „bez nazwy” | `SharedNotes`, `ch_note_idx` |
 | Tracker parametrów | lista parametrów (ogólnych) z ostatnią wartością, wpis nowego pomiaru z klawiatury numerycznej | `ParamLog` |
 | Alarmy | pasek alarmów + lista na L2 | `CriticalErrorState`, `events_failed` |
 
 Poza panelem: kasowanie błędu krytycznego (tylko przycisk 5 s na węźle albo web GUI — decyzja 2026-11-17),
-szablony parametrów (nazwa, jednostka, kanały), edycja i usuwanie pomiarów, wykresy, log zdarzeń, PIN blokady.
+nazwy kanałów i pula notatek (wybór i edycja, za PIN-em), szablony parametrów (nazwa, jednostka), edycja i usuwanie
+pomiarów, wykresy, log zdarzeń, PIN blokady.
 
 ## Tabela kanałów
 
 ```
- Kanał           Dziś                   Dawki    Następna        Notatka
- ● Calcium       12.0 / 20.0 ml ▓▓▓░░    3/5     14:15           nowy pojemnik
- ● Magnesium      4.0 / 10.0 ml ▓▓░░░    2/5 ✕1  14:30
- ● KH buffer     20.0 / 20.0 ml ▓▓▓▓▓    5/5     jutro 02:15
- ● Iron           —                      —       dziś wolne → pt
- ▶ Phyto (pow.)  dozuje… 42 s            …       teraz
+ Kanał              Dziś                   Dawki    Następna
+ ● 1 Calcium        12.0 / 20.0 ml ▓▓▓░░    3/5     14:15
+ ● 2 Magnesium       4.0 / 10.0 ml ▓▓░░░    2/5 ✕1  14:30
+ ● 3 KH buffer      20.0 / 20.0 ml ▓▓▓▓▓    5/5     jutro 02:15
+ ● 4 (bez nazwy)     —                      —       dziś wolne → pt
+ ▶ 7 Powietrze      dozuje… 42 s            …       teraz
    CH6, CH8 wyłączone
 ```
 
@@ -43,7 +47,9 @@ szablony parametrów (nazwa, jednostka, kanały), edycja i usuwanie pomiarów, w
 - Następna: godzina najbliższej dawki; `jutro HH:MM`, gdy dzisiejsze wykonane; `dziś wolne → <dzień>`, gdy dziś nie
   jest dniem dawkowania kanału. Najbliższa dawka w całym dozowniku podświetlona. W stanie Wstrzymany kolumna
   wyszarzona.
-- Notatka: aktywna notatka kanału; dotknięcie otwiera wybór notatki dla kanału.
+- Kanał: numer + nazwa = tekst z puli wybrany dla kanału (od 2026-11-22 tak samo w web GUI, nagłówek kanału);
+  brak wyboru → „bez nazwy” (web GUI: „no name”). Osobna kolumna Notatka znika. Nazwa tylko do odczytu
+  (decyzja 2026-11-27).
 - CH7 (pompa powietrza, tryb czasowy): sekundy zamiast ml.
 - Następną dawkę liczy węzeł (zna godziny, dni, wykonane eventy i przesunięcie kanału), panel tylko wyświetla.
 
@@ -52,7 +58,16 @@ Kafelek L1 „Dozownik”: najbliższa dawka (`Calcium 14:15`), linia 2: postęp
 
 ## Stop awaryjny
 
-Dziś `/api/pump-stop` wyłącza jedną pompę trybu „hold”. Nowa funkcja w węźle `emergencyStop()`:
+Zrobione w Z2 (dozownik `1a1160a`, 2026-11-22): `cmdEmergencyStop()` / `cmdResume()` w `core/node_commands`,
+HTTP `POST /api/emergency-stop|resume`, `stopped` w `/api/dosing-status`, przycisk STOP w web GUI. Szczegóły
+realizacji ważne dla panelu:
+
+- bieżąca dawka przerwana stopem jest zapisywana jako nieudana (`_completeDosing(false)`) — podbija `failedToday`,
+  czyli na panelu dałaby `DOSE_FAILED` do północy (pytanie 9);
+- „Wstrzymany” = harmonogram wyłączony w FRAM; po restarcie węzeł odtwarza stop z tego stanu (master relay off);
+- `RESUME` sprawdza błąd krytyczny dwa razy (przy przyjęciu i przy wykonaniu w `loop()`).
+
+Pierwotne założenia (spełnione):
 
 1. wyłącza przekaźniki wszystkich pomp niezależnie od źródła pracy: dawka z harmonogramu, dawka ręczna,
    kalibracja, praca ciągła, pompa powietrza — oraz przekaźnik master (twarde odcięcie na wypadek zaklejonego
@@ -68,12 +83,13 @@ Wznowienie: `RESUME` = master relay on + `setEnabled(true)`, odmowa przy błędz
 Dawki z czasu wstrzymania: bez zmian względem dzisiejszego działania harmonogramu po wyłączeniu i włączeniu
 (decyzja 2026-11-17) — stop nie dokłada własnej logiki nadrabiania ani przeliczania.
 
-## Notatki — pełna edycja
+## Notatki / nazwy kanałów — tylko odczyt
 
-- Ekran notatek: 12 slotów puli, dotknięcie → edycja w okienku z klawiaturą ekranową LVGL (układ QWERTY + polskie
-  znaki ąćęłńóśźż pod przyciskiem Alt), licznik bajtów (limit 29 B UTF-8 — polska litera zajmuje 2 B), Zapisz /
-  Anuluj, Wyczyść (safety 1, gdy notatka jest przypisana do kanału).
-- Wybór notatki dla kanału: z tabeli (kolumna Notatka) → lista puli + „bez notatki”.
+- Decyzja 2026-11-27: pełna edycja notatek z panelu (ustalenie 2026-11-17) usunięta. Notatka wybrana dla kanału
+  jest jego nazwą, a w web GUI wybór i edycja są za PIN-em i przyciskiem Save — panel nie omija tej blokady.
+- Panel potrzebuje tylko tekstów puli (katalog) i `ch_note_idx` (status), żeby pokazać nazwę w tabeli i na kafelku.
+  Bez klawiatury ekranowej QWERTY i bez komend `NOTE_SET` / `NOTE_SELECT`. Polskie znaki nadal potrzebne w czcionce
+  (wyświetlanie nazw).
 - „Brak notatki” = `0xFF` (decyzja 2026-11-17; dziś wskazanie na pusty slot, indeks spoza zakresu przycinany do
   0). Zmiana w węźle i web GUI, bez zmiany układu FRAM; dotychczasowe wskazania na pusty slot traktowane jak brak.
 
@@ -83,11 +99,17 @@ Dawki z czasu wstrzymania: bez zmian względem dzisiejszego działania harmonogr
 - Lista: nazwa, ostatnia wartość z jednostką, wiek (`3 dni`), strzałka zmiany względem poprzedniej.
 - Wpis: dotknięcie → klawiatura numeryczna (duże klawisze, przecinek, minus), u góry poprzednia wartość → Zapisz →
   „wysłano”, ACK, toast. Czas pomiaru nadaje węzeł (RTC).
-- Pole `channel` rekordu: pierwszy kanał z `channel_mask` szablonu (wartości i tak są globalne per szablon, web GUI
-  pokazuje je w każdym kanale z przypisanym szablonem); szablon bez kanałów → 0.
+- Pole `channel` rekordu: `PARAM_ANY_CHANNEL` (`0xFF`, rekord niezwiązany z kanałem). Od 2026-11-22 (dozownik
+  `27a4994`) szablony są wspólne dla wszystkich kanałów, a tracker w web GUI jest jedną sekcją nad kanałami;
+  `channel_mask` zostaje w FRAM nieużywane.
 - Edycja i usuwanie pomiarów tylko w web GUI.
 
 ## Warunek wstępny w węźle: zapis atomowy notatek i trackera
+
+Zrobione w Z1 (dozownik `5a693e5`, 2026-11-17): `noteSet`, `noteSelect`, `paramAdd(tmpl, channel, value)` itd.
+w `core/user_data` (mutex, read-modify-write), `notesRev` / `paramsRev` w `/api/dosing-status` (losowy start po
+starcie węzła — panel porównuje tylko na różność), web GUI przeładowuje dane przy zmianie wersji. Po decyzji
+2026-11-27 panel z tych operacji używa tylko `paramAdd`; `notesRev` służy mu do odświeżenia nazw.
 
 Web GUI trzyma pełną kopię `SharedNotes` i `ParamLog` i przy każdej zmianie wysyła całość (`POST /api/notes`,
 `POST /api/paramlog`). Zmiana z panelu zostałaby nadpisana przy najbliższym zapisie z otwartej karty przeglądarki
@@ -110,35 +132,50 @@ Ramka ESP-NOW ma 250 B, więc dane dzielą się na status cykliczny i katalog.
 
 | Ramka | Kierunek | Treść |
 |---|---|---|
-| `DS_STATUS` | dozownik → broadcast, co 5 s + od razu po zmianie | nazwa, fw, stan (pracuje / wstrzymany / zatrzymany), błąd krytyczny + kanał, aktywny kanał + sekundy, per kanał (8 × ~12 B): flagi (włączony, dziś dzień dawkowania, poprawny), dziś ml ×10, dawka dobowa ×10, wykonane / zaplanowane / nieudane, następna dawka (dzień +0…7, HH:MM), indeks notatki; `names_rev`, `notes_rev`, `params_rev`, `cmd_nonce`, UTC — ok. 150 B |
-| `DS_CATALOG` | dozownik → panel (unicast na żądanie, broadcast po zmianie) | część katalogu z numerem wersji: nazwy kanałów (1 ramka), notatki (2 ramki po 6), szablony z ostatnią i poprzednią wartością (4 ramki po 5) |
+| `DS_STATUS` | dozownik → broadcast, co 5 s + od razu po zmianie | nazwa, fw, stan (pracuje / wstrzymany / zatrzymany), błąd krytyczny + kanał, aktywny kanał + sekundy, per kanał (8 × ~12 B): flagi (włączony, dziś dzień dawkowania, poprawny), dziś ml ×10, dawka dobowa ×10, wykonane / zaplanowane / nieudane, następna dawka (dzień +0…7, HH:MM), indeks tekstu (= nazwa kanału); `notes_rev`, `params_rev`, `cmd_nonce`, UTC — ok. 150 B |
+| `DS_CATALOG` | dozownik → panel (unicast na żądanie, broadcast po zmianie) | część katalogu z numerem wersji: teksty puli (2 ramki po 6), szablony z ostatnią i poprzednią wartością (4 ramki po 5). Ramka nazw kanałów (`ChannelLabel`) odpada — web GUI jej już nie pokazuje |
 | `DS_CATALOG_REQ` | panel → dozownik | która część i strona (panel po starcie albo przy zmianie `*_rev`) |
-| `DS_CMD` | panel → dozownik | `cmd_id`, `cmd_nonce`, komenda, argumenty (tekst notatki ≤ 30 B mieści się w ramce) |
+| `DS_CMD` | panel → dozownik | `cmd_id`, `cmd_nonce`, komenda, argumenty |
 | `DS_ACK` | dozownik → panel | `cmd_id`, wynik, nowa wersja katalogu |
 
-Komendy: `STOP`, `RESUME`, `NOTE_SET` (slot, tekst), `NOTE_SELECT` (kanał, slot / brak), `PARAM_ADD` (szablon,
-wartość). Wyniki ACK: `OK`, `HALTED`, `BAD_SLOT`, `BAD_TEXT` (za długi / niepoprawny UTF-8), `BAD_VALUE` (NaN / inf),
-`FRAM_ERROR`, `STALE_NONCE`, `BAD_CMD`.
+Komendy: `STOP`, `RESUME`, `PARAM_ADD` (szablon, wartość). Wyniki ACK: `OK`, `HALTED`, `BAD_SLOT` (szablon spoza
+zakresu / pusty), `BAD_VALUE` (NaN / inf), `FRAM_ERROR`, `STALE_NONCE`, `BAD_CMD`. `NOTE_SET` / `NOTE_SELECT` usunięte
+2026-11-27.
 
 ## Alarmy na panelu
 
 | Kod | Prio | Kasowanie |
 |---|---|---|
 | `CRIT_PUMP_TIMEOUT`, `CRIT_FRAM`, `CRIT_RTC` (latch, master relay off) | P1 | tylko na węźle (przycisk 5 s) lub web GUI; panel pokazuje „kasowanie na dozowniku” |
-| `DOSE_FAILED` (per kanał) | P2 | auto o północy |
+| `DOSE_FAILED` (per kanał) | P2 | auto o północy; także dawka przerwana `STOP` (decyzja 2026-11-27: zostaje tak) |
 | `DOSER_OFFLINE` (panel) | P2 | auto po powrocie statusu |
 | `RTC_BATTERY` | P3 | auto (jeśli dozownik to wykrywa — do sprawdzenia przy Z1) |
 
 Wstrzymany (po stopie) to status, nie alarm — kolor kafelka.
 
+## Zmiany w dozowniku po Z0 (stan 2026-11-27)
+
+| Commit | Data | Zmiana | Skutek dla panelu |
+|---|---|---|---|
+| `5a693e5` | 11-17 | Z1: operacje atomowe notatek / trackera, `notesRev` / `paramsRev`, `0xFF` = brak notatki | warunek wstępny spełniony |
+| `1a1160a` | 11-22 | Z2: STOP / RESUME, `stopped` w statusie, STOP w web GUI | patrz „Stop awaryjny”; pytanie 9 |
+| `27a4994` | 11-22 | tracker i log zdarzeń jedną sekcją nad kanałami; szablony wspólne, `/api/param-template-assign` usunięte | `PARAM_ADD` z `channel = 0xFF`; panel i tak pokazywał parametry ogólne |
+| `76f3a32` | 11-22 | nagłówek kanału: numer, nazwa (= wybrany tekst z puli), zegar UTC, dzisiejsza dawka; nazwa wybierana i edytowana w Ustawieniach, zapis przyciskiem Save (PIN); kanał nieaktywny wyszarzony, bez badge’a stanu | nazwa kanału z puli zamiast `ChannelLabel`: kolumna Notatka scalona z Kanał, `names_rev` i ramka nazw odpadają; pytanie 10 |
+| `96b3349` | 11-22 | strona logowania bez ramki informacyjnej | brak |
+
+`ChannelLabel` (nazwa w FRAM) nadal jest zwracana w `/api/channels` (`name`, domyślnie `CHn`) i zapisywana przy Save,
+ale web GUI jej nie wyświetla. Decyzja 2026-11-27: usunąć z węzła w Z3 (zapis i odczyt, `name` w `/api/channels`);
+obszar FRAM zostaje nieużywany, bez zmiany układu.
+
 ## Zmiany w firmware dozownika
 
-1. Operacje atomowe notatek i trackera + liczniki wersji; web GUI na nowych operacjach (warunek wstępny, Z1).
-2. `emergencyStop()` (pompy + master relay off, harmonogram off) + `RESUME` przez wspólną bramkę komend; przycisk
-   STOP w web GUI.
-3. `0xFF` = brak notatki.
-4. Wyliczanie następnej dawki per kanał (dla statusu; web GUI może z tego skorzystać).
-5. `src/network/espnow_panel.*` jak w termostacie: init po Wi-Fi, `WiFi.setSleep(false)`, kolejka RX, obsługa
+1. ✅ Operacje atomowe notatek i trackera + liczniki wersji; web GUI na nowych operacjach (Z1).
+2. ✅ `emergencyStop()` (pompy + master relay off, harmonogram off) + `RESUME` przez wspólną bramkę komend; przycisk
+   STOP w web GUI (Z2).
+3. ✅ `0xFF` = brak notatki (Z1).
+4. Usunięcie `ChannelLabel` (Z3, decyzja 2026-11-27).
+5. Wyliczanie następnej dawki per kanał (dla statusu; web GUI może z tego skorzystać).
+6. `src/network/espnow_panel.*` jak w termostacie: init po Wi-Fi, `WiFi.setSleep(false)`, kolejka RX, obsługa
    w `loop()`.
 
 Uwaga: komentarze w dozowniku są po polsku (CLAUDE.md projektu) — nowe po angielsku, zgodnie z zasadą ogólną.
@@ -148,11 +185,11 @@ Uwaga: komentarze w dozowniku są po polsku (CLAUDE.md projektu) — nowe po ang
 | # | Etap | Repo | Kryterium |
 |---|---|---|---|
 | Z0 | Plan, odpowiedzi na pytania, lista punktów v2 | panel | plan zaakceptowany — ✅ 2026-11-17 |
-| Z1 | Operacje atomowe notatek / trackera, wersje, `0xFF` brak notatki, web GUI na nowych operacjach | dozownik | web GUI działa jak dotąd, dwie karty przeglądarki nie nadpisują sobie zmian |
-| Z2 | `emergencyStop()` / `RESUME` + bramka komend, STOP w web GUI | dozownik | stop w każdym trybie pracy pompy (harmonogram, ręczna, kalibracja, ciągła, powietrze), stan po restarcie |
-| Z3 | `DS_STATUS` + `DS_CATALOG` (nadawanie), następna dawka | dozownik | ramki w logu panelu, `bad HMAC 0`, wartości = web GUI |
-| Z4 | Ekrany w symulatorze: kafelek, tabela, stop / wznów, notatki z klawiaturą, tracker z klawiaturą numeryczną | panel | układ zaakceptowany na PC |
-| Z5 | Adapter `src/doser/`, dane na żywo, katalog, `DOSER_OFFLINE`, pamięć (Serial `i`) po klawiaturze i czcionce z polskimi znakami | panel | stan zgodny z web GUI, alarm po odłączeniu |
+| Z1 | Operacje atomowe notatek / trackera, wersje, `0xFF` brak notatki, web GUI na nowych operacjach | dozownik | web GUI działa jak dotąd, dwie karty przeglądarki nie nadpisują sobie zmian — ✅ 2026-11-17 (`5a693e5`) |
+| Z2 | `emergencyStop()` / `RESUME` + bramka komend, STOP w web GUI | dozownik | stop w każdym trybie pracy pompy (harmonogram, ręczna, kalibracja, ciągła, powietrze), stan po restarcie — ✅ 2026-11-22 (`1a1160a`) |
+| Z3 | `DS_STATUS` + `DS_CATALOG` (nadawanie), następna dawka, usunięcie `ChannelLabel` | dozownik | ramki w logu panelu, `bad HMAC 0`, wartości = web GUI |
+| Z4 | Ekrany w symulatorze: kafelek, tabela (nazwa kanału z puli, tylko odczyt), stop / wznów, tracker z klawiaturą numeryczną | panel | układ zaakceptowany na PC |
+| Z5 | Adapter `src/doser/`, dane na żywo, katalog, `DOSER_OFFLINE`, pamięć (Serial `i`) po klawiaturze numerycznej i czcionce z polskimi znakami | panel | stan zgodny z web GUI, alarm po odłączeniu |
 | Z6 | `DS_CMD` / `DS_ACK` w dozowniku + klawisze testowe Serial panelu | dozownik + panel | komendy, powtórka bez ponownego wykonania, `STALE_NONCE` |
 | Z7 | Sterowanie z ekranu | panel | macierz testów niżej |
 
@@ -165,9 +202,8 @@ Uwaga: komentarze w dozowniku są po polsku (CLAUDE.md projektu) — nowe po ang
 | Stop przy błędzie krytycznym | przyjęty (przekaźniki off), błąd zostaje | |
 | Restart dozownika po stopie | dalej Wstrzymany | |
 | Wznów | dialog, master relay on, harmonogram działa jak po dzisiejszym włączeniu z web GUI; przy błędzie krytycznym odmowa `HALTED` | |
-| Edycja notatki z polskimi znakami | tekst zgodny w web GUI, limit bajtów pilnowany | |
-| Notatka zmieniona z panelu przy otwartej karcie web GUI | web GUI pokazuje nową treść, nie nadpisuje jej | |
-| Przypisanie / brak notatki dla kanału | tabela i web GUI zgodne | |
+| Nazwa kanału z polskimi znakami zmieniona w web GUI | panel pokazuje nową nazwę po zmianie `notes_rev` | |
+| Kanał bez nazwy | „bez nazwy” w tabeli, zgodnie z web GUI | |
 | Pomiar z panelu | rekord w web GUI z czasem RTC, ostatnia wartość na panelu | |
 | Utracony ACK (ponowienie `PARAM_ADD`) | jeden rekord, nie dwa | |
 | Dozownik offline | `DOSER_OFFLINE` ≤ 15 s, sterowanie zablokowane | |
@@ -176,9 +212,14 @@ Uwaga: komentarze w dozowniku są po polsku (CLAUDE.md projektu) — nowe po ang
 
 1. ~~Wyłączone kanały~~ (2026-11-17): zwinięte do jednej linii.
 2. ~~Tracker~~ (2026-11-17): parametr ogólny.
-3. ~~Notatki~~ (2026-11-17): pełna edycja na panelu.
+3. ~~Notatki~~ (2026-11-17): pełna edycja na panelu — zmienione 2026-11-27, patrz pytanie 10.
 4. ~~Stop pompy~~ (2026-11-17): stop awaryjny działający w każdym momencie cyklu.
 5. ~~Kasowanie błędu krytycznego~~ (2026-11-17): tylko na węźle (i web GUI), nie z panelu.
 6. ~~Master relay przy stopie~~ (2026-11-17): tak, wyłączany przy `STOP`, włączany przy `RESUME`.
 7. ~~Dawki z czasu wstrzymania~~ (2026-11-17): bez zmian istniejącego działania harmonogramu.
 8. ~~`0xFF` = brak notatki~~ (2026-11-17): tak.
+9. ~~Dawka przerwana stopem~~ (2026-11-27): zostaje jak w Z2 — liczy się jako nieudana, panel pokazuje `DOSE_FAILED`
+   (P2, auto o północy).
+10. ~~Nazwa kanału z panelu~~ (2026-11-27): usunięta — nazwy i notatki na panelu tylko do odczytu, bez `NOTE_SET` /
+    `NOTE_SELECT` i klawiatury QWERTY.
+11. ~~`ChannelLabel`~~ (2026-11-27): usunąć z dozownika w Z3.

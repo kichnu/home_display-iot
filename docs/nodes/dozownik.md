@@ -1,6 +1,8 @@
 # DOZOWNIK — lista punktów
 
-Projekt: `dosing_system-iot` (commit `821d308`, firmware 4.0.0), XIAO ESP32-S3, 192.168.10.3.
+Projekt: `dosing_system-iot` (commit `96b3349`, firmware 4.0.0), XIAO ESP32-S3, 192.168.10.3.
+Aktualizacja 2026-11-27: Z1 i Z2 zrobione w węźle; nazwa kanału = wybrany tekst z puli (web GUI od 2026-11-22),
+szablony trackera wspólne dla kanałów.
 Wersja 2: 2026-11-17 — zakres panelu wg `docs/PLAN_DOZOWNIK.md`. Wersja 1 (2026-10-25, FW z pojemnikami,
 pending do północy i `DosedTracker`) nieaktualna: te funkcje usunięto z firmware.
 
@@ -27,28 +29,28 @@ Jedna pompa naraz, walidacja GPIO PRE/RUN/POST, przekaźnik master odcinający z
 | Pompa kanału | brak dawki (przewód, pompa) | walidacja PRE/RUN → `events_failed` | — |
 | Pompa kanału | praca ciągła „hold” z web GUI | backstop 60 s | `STOP` |
 | Harmonogram | wznowienie po stopie przy niesprawdzonej przyczynie | odmowa przy błędzie krytycznym | `RESUME` safety 1 |
-| Notatki / tracker | nadpisanie zmian (web GUI zapisuje całe struktury) | operacje atomowe + wersje (Z1) | 0 (zapis), 1 (wyczyszczenie przypisanej notatki) |
+| Notatki / tracker | nadpisanie zmian (web GUI zapisuje całe struktury) | operacje atomowe + wersje (Z1) | tracker 0 (wpis); notatki / nazwy z panelu niezmienialne (2026-11-27) |
 
 ## Parametry węzła
 
 | ID | key | Etykieta | Kat. | Typ | Dostęp | Jedn. | Zakres / krok | Panel | Safety | Odśw. | Faza | Źródło / uwagi |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 0–8 | wspólne | | | | | | | | | | MVP | `alarm_mute` — brak (kasowanie tylko na węźle) |
-| 16 | `doser_state` | Stan | ST | ENUM `Pracuje\|Wstrzymany\|Zatrzymany` | RO | | | tak | | zm | MVP | `schedulerEnabled`, `systemHalted` |
+| 16 | `doser_state` | Stan | ST | ENUM `Pracuje\|Wstrzymany\|Zatrzymany` | RO | | | tak | | zm | MVP | `isDoserStopped()` (`stopped`), `systemHalted` |
 | 17 | `critical_error` | Błąd krytyczny | ST | ENUM `—\|Timeout pompy\|FRAM\|RTC\|Nieznany` | RO | | | tak | | zm | MVP | `CriticalErrorType` |
 | 18 | `critical_channel` | Kanał błędu | ST | INT | RO | | 0–7 | tak | | zm | MVP | `CriticalErrorState.channel` |
 | 19 | `active_channel` | Dozuje kanał | ST | INT | RO | | −1–7 | tak | | zm | MVP | `activeChannel` |
 | 20 | `active_remaining` | Pozostało | RO | INT | RO | s | | tak | | zm | MVP | `activeRemainingMs / 1000` |
-| 21 | `emergency_stop` | Stop | AC | ACTION | X | | | tak | 0 | | MVP | nowe `emergencyStop()`: wszystkie pompy i master relay off, harmonogram off (FRAM) |
-| 22 | `resume` | Wznów | AC | ACTION | X | | | tak | 1 | | MVP | master relay on + `setEnabled(true)`; odmowa `HALTED`; dawki z czasu wstrzymania jak dziś |
-| 23 | `names_rev`, `notes_rev`, `params_rev` | wersje katalogu | DG | INT | RO | | | protokół | | zm | MVP | nowe (Z1) |
+| 21 | `emergency_stop` | Stop | AC | ACTION | X | | | tak | 0 | | MVP | `cmdEmergencyStop()` (Z2): wszystkie pompy i master relay off, harmonogram off (FRAM); bieżąca dawka = nieudana |
+| 22 | `resume` | Wznów | AC | ACTION | X | | | tak | 1 | | MVP | `cmdResume()` (Z2): master relay on + `setEnabled(true)`; odmowa `HALTED`; dawki z czasu wstrzymania jak dziś |
+| 23 | `notes_rev`, `params_rev` | wersje katalogu | DG | INT | RO | | | protokół | | zm | MVP | Z1 (`notesRev`, `paramsRev`); `names_rev` odpada — nazwa kanału z puli |
 | 24 | `daily_reset` | Reset doby | AC | ACTION | X | | | web | 2 | | — | `/api/daily-reset` |
 
 ## Parametry kanału (blok, `id = 64 + ch × 16 + offset`, ch = 0–7)
 
 | Off. | key | Etykieta | Kat. | Typ | Dostęp | Jedn. | Zakres / krok | Panel | Safety | Odśw. | Faza | Źródło / uwagi |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 0 | `ch_name` | Nazwa | CF | STRING | RO | | ≤ 19 zn. | tak (katalog) | | `names_rev` | MVP | `ChannelLabel.name` |
+| 0 | `ch_name` | Nazwa | CF | STRING | RO | | ≤ 29 B UTF-8 | tak | | `notes_rev` | MVP | tekst puli wskazany przez `ch_note_idx` (od 2026-11-22); zmiana tylko w web GUI (PIN); `ChannelLabel` usuwane w Z3 |
 | 1 | `ch_enabled` | Włączony | CF | BOOL | RO | | | tak | | zm | MVP | wyłączone zwinięte do jednej linii |
 | 2 | `ch_valid` | Konfiguracja poprawna | ST | BOOL | RO | | | tak | | zm | MVP | `ChannelState == CONFIGURED`; inne = kolumny „—” |
 | 3 | `ch_today` | Dziś | RO | FIX1 | RO | ml (CH7: s) | | tak | | zm | MVP | `today_added_ml` |
@@ -58,29 +60,29 @@ Jedna pompa naraz, walidacja GPIO PRE/RUN/POST, przekaźnik master odcinający z
 | 7 | `ch_failed_today` | Nieudane | ST | INT | RO | | | tak | | zm | MVP | `failedToday` → alarm `DOSE_FAILED` |
 | 8 | `ch_dosing_day` | Dziś dawkuje | ST | BOOL | RO | | | tak | | zm | MVP | `days_bitmask` & dzień tygodnia |
 | 9 | `ch_next_dose` | Następna | RO | dzień +0…7, HH:MM | RO | | | tak | | zm | MVP | nowe, liczone w węźle |
-| 10 | `ch_note_idx` | Notatka | RW | INT | RW | | 0–11, `0xFF` = brak | tak | 0 | `notes_rev` | MVP | `NOTE_SELECT` |
+| 10 | `ch_note_idx` | Nazwa (wybór z puli) | RO | INT | RO | | 0–11, `0xFF` = brak | tak | | `notes_rev` | MVP | wybór tylko w web GUI |
 | 11 | `ch_single_dose` | Dawka jednorazowa | RO | FIX2 | RO | ml | | web | | zm | — | `calc.single_dose_ml` |
 | 12 | `ch_manual_dose` | Dawka ręczna | AC | ACTION | X | | | web | 2 | | — | decyzja 2026-11-17: tylko web |
 | 13–15 | — | rezerwa | | | | | | | | | | |
 
 Tylko web GUI: harmonogram (godziny, dni), dawka dobowa, kalibracja i `dosing_rate`, dawka ręczna, praca ciągła
-pompy, limity per kanał, etykiety, szablony parametrów, edycja / usuwanie pomiarów, wykresy, log zdarzeń, PIN
+pompy, limity per kanał, szablony parametrów, edycja / usuwanie pomiarów, wykresy, log zdarzeń, PIN
 blokady, kasowanie błędu krytycznego (`/api/alarm-ack`).
 
-## Notatki (katalog)
+## Notatki = nazwy kanałów (katalog)
 
 | Element | Typ | Panel | Komenda | Uwagi |
 |---|---|---|---|---|
-| 12 slotów puli | STRING ≤ 29 B UTF-8 | tak, pełna edycja | `NOTE_SET(slot, text)` | pusty tekst = wyczyszczenie slotu |
-| przypisanie do kanału | INT / `0xFF` | tak | `NOTE_SELECT(ch, slot)` | patrz `ch_note_idx` |
+| 12 slotów puli | STRING ≤ 29 B UTF-8 | tylko odczyt (katalog) | — | edycja w web GUI (decyzja 2026-11-27) |
+| przypisanie do kanału (= nazwa kanału) | INT / `0xFF` | tylko odczyt | — | patrz `ch_note_idx` |
 
 ## Tracker parametrów (katalog)
 
 | Element | Typ | Panel | Komenda | Uwagi |
 |---|---|---|---|---|
-| szablon: nazwa, jednostka | STRING 19 / 7 B | tylko odczyt | — | definicje w web GUI; panel bez podziału na kanały (parametr ogólny) |
+| szablon: nazwa, jednostka | STRING 19 / 7 B | tylko odczyt | — | definicje w web GUI; szablony wspólne dla kanałów (węzeł od 2026-11-22, `channel_mask` nieużywane) |
 | ostatnia i poprzednia wartość + czas | float, UTC | tak | — | liczone w węźle z ringu |
-| nowy pomiar | float | tak | `PARAM_ADD(tmpl, value)` | czas z RTC węzła; `channel` = pierwszy z `channel_mask` |
+| nowy pomiar | float | tak | `PARAM_ADD(tmpl, value)` | czas z RTC węzła; `channel` = `0xFF` (`PARAM_ANY_CHANNEL`) |
 
 ## Alarmy
 
@@ -89,7 +91,7 @@ blokady, kasowanie błędu krytycznego (`/api/alarm-ack`).
 | `CRIT_PUMP_TIMEOUT` | pompa pracuje dłużej niż limit | P1 | master relay off, `halted`, buzzer | sprawdzić przekaźnik / pompę kanału | latch, przycisk 5 s na węźle albo web GUI | `ERROR_PUMP_TIMEOUT` |
 | `CRIT_FRAM` | błąd FRAM (`hw_health`) | P1 | jw. | serwis | jw., gdy blok działa | `ERROR_FRAM_FAILURE` |
 | `CRIT_RTC` | błąd RTC (`hw_health`) | P1 | jw. | serwis | jw., gdy blok działa | `ERROR_RTC_FAILURE` |
-| `DOSE_FAILED` (per kanał) | walidacja GPIO PRE/RUN nie potwierdziła dawki | P2 | event `FAILED`, kanał dalej w harmonogramie | sprawdzić przewód / pompę | auto o północy | `events_failed` |
+| `DOSE_FAILED` (per kanał) | walidacja GPIO PRE/RUN nie potwierdziła dawki | P2 | event `FAILED`, kanał dalej w harmonogramie; także dawka przerwana `STOP` (decyzja 2026-11-27) | sprawdzić przewód / pompę | auto o północy | `events_failed` |
 | `DOSER_OFFLINE` (panel) | brak 3 statusów (15 s) | P2 | sterowanie zablokowane | | auto | panel |
 | `RTC_BATTERY` | wspólny | P3 | | wymienić baterię | auto | do sprawdzenia, czy dozownik wykrywa |
 
@@ -100,3 +102,6 @@ Wstrzymany (po `STOP`) i stan konfiguracji kanału to statusy, nie alarmy.
 - [x] `STOP` wyłącza też przekaźnik master, `RESUME` go włącza (2026-11-17).
 - [x] Dawki z czasu wstrzymania: bez zmian istniejącego działania harmonogramu (2026-11-17).
 - [x] `0xFF` = brak notatki, zmiana w węźle i web GUI (2026-11-17).
+- [x] Dawka przerwana `STOP` liczy się jako nieudana (`DOSE_FAILED`), bez osobnego licznika (2026-11-27).
+- [x] Notatki / nazwy kanałów na panelu tylko do odczytu, bez `NOTE_SET` / `NOTE_SELECT` (2026-11-27).
+- [x] `ChannelLabel` usunięte z dozownika w Z3 (2026-11-27).
