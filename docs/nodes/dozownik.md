@@ -17,7 +17,7 @@ Jedna pompa naraz, walidacja GPIO PRE/RUN/POST, przekaźnik master odcinający z
 |---|---|---|
 | 8 przekaźników pomp (GPIO 16, 17, 18, 12, 13, 14, 15, 11) | aktuatory | `config/config.h` `PUMPS_PINS` |
 | Wejścia walidacji GPIO | potwierdzenie pracy pompy, wykrycie zaklejenia | `hardware/relay_controller.*` |
-| Przekaźnik master (GPIO38) | odcięcie wszystkich pomp przy błędzie krytycznym | `hardware/safety_manager.*` |
+| Przekaźnik master (GPIO38) | odcięcie wszystkich pomp przy błędzie krytycznym i `STOP` — stan 2026-11-27: niezamontowany (GPIO sterowane, brak twardego odcięcia przy zaklejonym przekaźniku pompy) | `hardware/safety_manager.*` |
 | Buzzer (GPIO39), przycisk (GPIO40) | alarm; 5 s przytrzymania = kasowanie błędu krytycznego | `safety_manager.*` |
 | DS3231, FRAM MB85RC256V | czas, konfiguracja, stany dzienne, błędy, notatki, tracker | `hw_health` pilnuje obu |
 

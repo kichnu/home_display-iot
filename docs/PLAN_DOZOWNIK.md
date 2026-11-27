@@ -1,6 +1,8 @@
 # Plan wdrożenia panelu — etap 4: dozownik
 
-Stan: 2026-11-27 — Z0–Z2 zamknięte (Z1 2026-11-17, Z2 2026-11-22 w dozowniku). Zmiany web GUI dozownika z 2026-11-22
+Stan: 2026-11-27 — Z0–Z1 zamknięte, Z2 w kodzie dozownika (2026-11-22), testy na sprzęcie 7/10 ✅ 2026-11-27
+(`docs/TESTY_Z2.md` w repo dozownika); odłożone: 3 (STOP w dawce z harmonogramu), 7–8 (przy błędzie krytycznym).
+Przekaźnik master jeszcze niezamontowany. Zmiany web GUI dozownika z 2026-11-22
 przeniesione do planu (sekcja „Zmiany w dozowniku po Z0”); pytania 9–11 rozstrzygnięte 2026-11-27 (m.in. nazwy
 kanałów / notatki tylko do odczytu na panelu). Następny etap: Z3.
 
@@ -186,7 +188,7 @@ Uwaga: komentarze w dozowniku są po polsku (CLAUDE.md projektu) — nowe po ang
 |---|---|---|---|
 | Z0 | Plan, odpowiedzi na pytania, lista punktów v2 | panel | plan zaakceptowany — ✅ 2026-11-17 |
 | Z1 | Operacje atomowe notatek / trackera, wersje, `0xFF` brak notatki, web GUI na nowych operacjach | dozownik | web GUI działa jak dotąd, dwie karty przeglądarki nie nadpisują sobie zmian — ✅ 2026-11-17 (`5a693e5`) |
-| Z2 | `emergencyStop()` / `RESUME` + bramka komend, STOP w web GUI | dozownik | stop w każdym trybie pracy pompy (harmonogram, ręczna, kalibracja, ciągła, powietrze), stan po restarcie — ✅ 2026-11-22 (`1a1160a`) |
+| Z2 | `emergencyStop()` / `RESUME` + bramka komend, STOP w web GUI | dozownik | stop w każdym trybie pracy pompy (harmonogram, ręczna, kalibracja, ciągła, powietrze), stan po restarcie — kod 2026-11-22 (`1a1160a`); testy sprzętowe 7/10 ✅ 2026-11-27, odłożone 3, 7, 8 (`docs/TESTY_Z2.md`) |
 | Z3 | `DS_STATUS` + `DS_CATALOG` (nadawanie), następna dawka, usunięcie `ChannelLabel` | dozownik | ramki w logu panelu, `bad HMAC 0`, wartości = web GUI |
 | Z4 | Ekrany w symulatorze: kafelek, tabela (nazwa kanału z puli, tylko odczyt), stop / wznów, tracker z klawiaturą numeryczną | panel | układ zaakceptowany na PC |
 | Z5 | Adapter `src/doser/`, dane na żywo, katalog, `DOSER_OFFLINE`, pamięć (Serial `i`) po klawiaturze numerycznej i czcionce z polskimi znakami | panel | stan zgodny z web GUI, alarm po odłączeniu |
