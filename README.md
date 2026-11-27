@@ -18,6 +18,9 @@ and the thermostat screen with live data, node alarms on the alarm strip, "brak 
 without a status. Controls: Auto / Serwis, "Wycisz alarm" (TEMP_LOW / TEMP_HIGH), "Kasuj awarię czujnika"
 (dialog), manual heater / fan and fan ▼▲ 5 % in Service Mode. The thermostat checks every rule itself
 (Service Mode, sensor fault, TEMP_HIGH threshold); a refusal or the result comes as a toast.
+Doser node (stages Z3–Z5, `docs/PLAN_DOZOWNIK.md`): status and catalog over ESP-NOW, tile "Dozownik", the day plan
+of the channels (names = notes selected on the node), the parameter tracker, node alarms on the alarm strip,
+"brak łączności" after 15 s without a status. Controls (STOP / Wznów, new measurement) come in stage Z6.
 
 ## Build / flash
 

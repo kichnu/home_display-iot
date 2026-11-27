@@ -5,7 +5,7 @@ Stan: 2026-11-27 — Z0–Z1 zamknięte, Z2 w kodzie dozownika (2026-11-22), tes
 Przekaźnik master jeszcze niezamontowany. Zmiany web GUI dozownika z 2026-11-22
 przeniesione do planu (sekcja „Zmiany w dozowniku po Z0”); pytania 9–11 rozstrzygnięte 2026-11-27 (m.in. nazwy
 kanałów / notatki tylko do odczytu na panelu). Z3 zamknięty 2026-11-27 (dozownik nadaje status i katalog, panel
-0.12.0 odbiera; wartości zgodne z web GUI). Z4 zamknięty 2026-11-27 (ekrany w symulatorze zaakceptowane). Następny etap: Z5.
+0.12.0 odbiera; wartości zgodne z web GUI). Z4 zamknięty 2026-11-27 (ekrany w symulatorze zaakceptowane). Z5 zamknięty 2026-11-27 (panel 0.13.0: dane na żywo zgodne z web GUI, `DOSER_OFFLINE`). Następny etap: Z6.
 
 Kontekst: `docs/nodes/dozownik.md` (lista punktów v2), `docs/PLAN_DOLEWKA.md` i `docs/PLAN_TERMOSTAT.md` (wzorzec:
 transport, etapy, pending/ACK, reguły w sterowniku), `~/dev-knowledge/esp32/espnow-sync.md`. Projekt węzła:
@@ -196,7 +196,7 @@ Uwaga: komentarze w dozowniku są po polsku (CLAUDE.md projektu) — nowe po ang
 | Z2 | `emergencyStop()` / `RESUME` + bramka komend, STOP w web GUI | dozownik | stop w każdym trybie pracy pompy (harmonogram, ręczna, kalibracja, ciągła, powietrze), stan po restarcie — kod 2026-11-22 (`1a1160a`); testy sprzętowe 7/10 ✅ 2026-11-27, odłożone 3, 7, 8 (`docs/TESTY_Z2.md`) |
 | Z3 | `DS_STATUS` + `DS_CATALOG` (nadawanie), następna dawka, usunięcie `ChannelLabel` | dozownik | ramki w logu panelu, `bad HMAC 0`, wartości = web GUI — ✅ 2026-11-27 (dozownik `0f6381f` + ESP-NOW, panel 0.12.0: Serial `d` — 8 kanałów z nazwami, następna dawka, tracker; bad HMAC 0, replay 0) |
 | Z4 | Ekrany w symulatorze: kafelek, tabela (nazwa kanału z puli, tylko odczyt), stop / wznów, tracker z klawiaturą numeryczną | panel | układ zaakceptowany na PC — ✅ 2026-11-27 (`scr_doser.cpp`: tabela dnia, po prawej duży Tracker i STOP / Wznów na dole; tracker w 2 kolumnach z wiekiem i strzałką trendu, klawiatura numeryczna w oknie; kafelek: „HH:MM · nazwa”, „n/m dawek dziś”; bit `SF_STOPPED` w statusie — STOP widoczny także przy błędzie krytycznym) |
-| Z5 | Adapter `src/doser/`, dane na żywo, katalog, `DOSER_OFFLINE`, pamięć (Serial `i`) po klawiaturze numerycznej i czcionce z polskimi znakami | panel | stan zgodny z web GUI, alarm po odłączeniu |
+| Z5 | Adapter `src/doser/`, dane na żywo, katalog, `DOSER_OFFLINE`, pamięć (Serial `i`) po klawiaturze numerycznej i czcionce z polskimi znakami | panel | stan zgodny z web GUI, alarm po odłączeniu — ✅ 2026-11-27 (panel 0.13.0: kafelek, tabela dnia, tracker na żywo; alarmy `DOSER_OFFLINE`, błąd krytyczny P1, nieudane dawki P2; heap internal 105 KB wolne, min 101 KB; dozownik z `SF_STOPPED` wgrany) |
 | Z6 | `DS_CMD` / `DS_ACK` w dozowniku + klawisze testowe Serial panelu | dozownik + panel | komendy, powtórka bez ponownego wykonania, `STALE_NONCE` |
 | Z7 | Sterowanie z ekranu | panel | macierz testów niżej |
 
