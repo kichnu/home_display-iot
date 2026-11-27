@@ -121,6 +121,13 @@ Etap 1 można robić równolegle z przeglądem tego planu, bo nie zależy od dec
 
 ## Do decyzji
 
+- [ ] Kafelek „Panel” (stan 2026-11-27): zostaje jak jest — Wi-Fi / RSSI i FW, bez własnego ekranu; dotknięcie nic
+      nie robi (toast „Ekran tego węzła powstanie…” usunięty). Przeznaczenie Krzysztof ustali później. Propozycja do
+      rozważenia: ekran diagnostyki panelu (FW, czas pracy, Wi-Fi, źródło czasu, pamięć), tabela łączności węzłów
+      (online, RSSI, FW, błędne ramki), ustawienia ekranu (czas wygaszacza, wyłączenie podświetlenia — stan
+      „wyłączony” z notatki ustaleń jeszcze nie zrobiony, godziny nocne) i restart panelu. Otwarte też: po
+      wybudzeniu ekran główny czy ostatnia strona.
+
 - [x] Test light: 50 % na wszystkich kanałach — to samo co `TEST_START_V` lampy przy starcie Testu z web GUI
       (2026-11-13).
 - [x] Tryb na lampach offline: panel tylko ostrzega, bez automatycznej wysyłki po powrocie (2026-11-13).
