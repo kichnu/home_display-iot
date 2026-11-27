@@ -4,7 +4,8 @@ Stan: 2026-11-27 — Z0–Z1 zamknięte, Z2 w kodzie dozownika (2026-11-22), tes
 (`docs/TESTY_Z2.md` w repo dozownika); odłożone: 3 (STOP w dawce z harmonogramu), 7–8 (przy błędzie krytycznym).
 Przekaźnik master jeszcze niezamontowany. Zmiany web GUI dozownika z 2026-11-22
 przeniesione do planu (sekcja „Zmiany w dozowniku po Z0”); pytania 9–11 rozstrzygnięte 2026-11-27 (m.in. nazwy
-kanałów / notatki tylko do odczytu na panelu). Następny etap: Z3.
+kanałów / notatki tylko do odczytu na panelu). Z3 zamknięty 2026-11-27 (dozownik nadaje status i katalog, panel
+0.12.0 odbiera; wartości zgodne z web GUI). Następny etap: Z4.
 
 Kontekst: `docs/nodes/dozownik.md` (lista punktów v2), `docs/PLAN_DOLEWKA.md` i `docs/PLAN_TERMOSTAT.md` (wzorzec:
 transport, etapy, pending/ACK, reguły w sterowniku), `~/dev-knowledge/esp32/espnow-sync.md`. Projekt węzła:
@@ -134,9 +135,9 @@ Ramka ESP-NOW ma 250 B, więc dane dzielą się na status cykliczny i katalog.
 
 | Ramka | Kierunek | Treść |
 |---|---|---|
-| `DS_STATUS` | dozownik → broadcast, co 5 s + od razu po zmianie | nazwa, fw, stan (pracuje / wstrzymany / zatrzymany), błąd krytyczny + kanał, aktywny kanał + sekundy, per kanał (8 × ~12 B): flagi (włączony, dziś dzień dawkowania, poprawny), dziś ml ×10, dawka dobowa ×10, wykonane / zaplanowane / nieudane, następna dawka (dzień +0…7, HH:MM), indeks tekstu (= nazwa kanału); `notes_rev`, `params_rev`, `cmd_nonce`, UTC — ok. 150 B |
-| `DS_CATALOG` | dozownik → panel (unicast na żądanie, broadcast po zmianie) | część katalogu z numerem wersji: teksty puli (2 ramki po 6), szablony z ostatnią i poprzednią wartością (4 ramki po 5). Ramka nazw kanałów (`ChannelLabel`) odpada — web GUI jej już nie pokazuje |
-| `DS_CATALOG_REQ` | panel → dozownik | która część i strona (panel po starcie albo przy zmianie `*_rev`) |
+| `DS_STATUS` | dozownik → broadcast, co 5 s + od razu po zmianie | nazwa, fw, stan (pracuje / wstrzymany / zatrzymany), błąd krytyczny + kanał, aktywny kanał + sekundy, per kanał (8 × ~12 B): flagi (włączony, dziś dzień dawkowania, poprawny), dziś ml ×10, dawka dobowa ×10, wykonane / zaplanowane / nieudane, następna dawka jako czas UTC (0 = brak w 7 dniach; panel przelicza na czas lokalny i „jutro” — zmiana względem szkicu „dzień + HH:MM”, odporna na zmianę czasu), indeks tekstu (= nazwa kanału); `notes_rev`, `params_rev`, `cmd_nonce`, UTC — 182 B (`doser_proto.h`) |
+| `DS_CATALOG` | dozownik → broadcast (po zmianie `*_rev` i na żądanie — także odpowiedź na żądanie idzie broadcastem, katalog nie jest tajny) | część katalogu z numerem wersji: teksty puli (2 ramki po 6), szablony z ostatnią i poprzednią wartością (4 ramki po 5). Ramka nazw kanałów (`ChannelLabel`) odpada — web GUI jej już nie pokazuje |
+| `DS_CATALOG_REQ` | panel → dozownik (unicast) | część i strona (`0xFF` = wszystkie); panel ponawia co 2 s, dopóki kopia nie ma wszystkich stron w wersji ze statusu |
 | `DS_CMD` | panel → dozownik | `cmd_id`, `cmd_nonce`, komenda, argumenty |
 | `DS_ACK` | dozownik → panel | `cmd_id`, wynik, nowa wersja katalogu |
 
@@ -154,6 +155,10 @@ zakresu / pusty), `BAD_VALUE` (NaN / inf), `FRAM_ERROR`, `STALE_NONCE`, `BAD_CMD
 | `RTC_BATTERY` | P3 | auto (jeśli dozownik to wykrywa — do sprawdzenia przy Z1) |
 
 Wstrzymany (po stopie) to status, nie alarm — kolor kafelka.
+
+Odłożone (jak przy dolewce i termostacie): lampy liczą ramki dozownika (inny `magic`) jako błędne — `rx_bad` w web
+GUI lamp rośnie o ~1 co 5 s plus strony katalogu. Poprawka w lampach (obcy `magic` ignorowany) — razem z kolejną zmianą
+w lampach.
 
 ## Zmiany w dozowniku po Z0 (stan 2026-11-27)
 
@@ -189,7 +194,7 @@ Uwaga: komentarze w dozowniku są po polsku (CLAUDE.md projektu) — nowe po ang
 | Z0 | Plan, odpowiedzi na pytania, lista punktów v2 | panel | plan zaakceptowany — ✅ 2026-11-17 |
 | Z1 | Operacje atomowe notatek / trackera, wersje, `0xFF` brak notatki, web GUI na nowych operacjach | dozownik | web GUI działa jak dotąd, dwie karty przeglądarki nie nadpisują sobie zmian — ✅ 2026-11-17 (`5a693e5`) |
 | Z2 | `emergencyStop()` / `RESUME` + bramka komend, STOP w web GUI | dozownik | stop w każdym trybie pracy pompy (harmonogram, ręczna, kalibracja, ciągła, powietrze), stan po restarcie — kod 2026-11-22 (`1a1160a`); testy sprzętowe 7/10 ✅ 2026-11-27, odłożone 3, 7, 8 (`docs/TESTY_Z2.md`) |
-| Z3 | `DS_STATUS` + `DS_CATALOG` (nadawanie), następna dawka, usunięcie `ChannelLabel` | dozownik | ramki w logu panelu, `bad HMAC 0`, wartości = web GUI |
+| Z3 | `DS_STATUS` + `DS_CATALOG` (nadawanie), następna dawka, usunięcie `ChannelLabel` | dozownik | ramki w logu panelu, `bad HMAC 0`, wartości = web GUI — ✅ 2026-11-27 (dozownik `0f6381f` + ESP-NOW, panel 0.12.0: Serial `d` — 8 kanałów z nazwami, następna dawka, tracker; bad HMAC 0, replay 0) |
 | Z4 | Ekrany w symulatorze: kafelek, tabela (nazwa kanału z puli, tylko odczyt), stop / wznów, tracker z klawiaturą numeryczną | panel | układ zaakceptowany na PC |
 | Z5 | Adapter `src/doser/`, dane na żywo, katalog, `DOSER_OFFLINE`, pamięć (Serial `i`) po klawiaturze numerycznej i czcionce z polskimi znakami | panel | stan zgodny z web GUI, alarm po odłączeniu |
 | Z6 | `DS_CMD` / `DS_ACK` w dozowniku + klawisze testowe Serial panelu | dozownik + panel | komendy, powtórka bez ponownego wykonania, `STALE_NONCE` |
