@@ -5,7 +5,7 @@ Stan: 2026-11-27 — Z0–Z1 zamknięte, Z2 w kodzie dozownika (2026-11-22), tes
 Przekaźnik master jeszcze niezamontowany. Zmiany web GUI dozownika z 2026-11-22
 przeniesione do planu (sekcja „Zmiany w dozowniku po Z0”); pytania 9–11 rozstrzygnięte 2026-11-27 (m.in. nazwy
 kanałów / notatki tylko do odczytu na panelu). Z3 zamknięty 2026-11-27 (dozownik nadaje status i katalog, panel
-0.12.0 odbiera; wartości zgodne z web GUI). Z4 zamknięty 2026-11-27 (ekrany w symulatorze zaakceptowane). Z5 zamknięty 2026-11-27 (panel 0.13.0: dane na żywo zgodne z web GUI, `DOSER_OFFLINE`). Następny etap: Z6.
+0.12.0 odbiera; wartości zgodne z web GUI). Z4 zamknięty 2026-11-27 (ekrany w symulatorze zaakceptowane). Z5 zamknięty 2026-11-27 (panel 0.13.0: dane na żywo zgodne z web GUI, `DOSER_OFFLINE`). Z6 zamknięty 2026-11-27 (komendy przez Serial panelu). Następny etap: Z7.
 
 Kontekst: `docs/nodes/dozownik.md` (lista punktów v2), `docs/PLAN_DOLEWKA.md` i `docs/PLAN_TERMOSTAT.md` (wzorzec:
 transport, etapy, pending/ACK, reguły w sterowniku), `~/dev-knowledge/esp32/espnow-sync.md`. Projekt węzła:
@@ -142,7 +142,9 @@ Ramka ESP-NOW ma 250 B, więc dane dzielą się na status cykliczny i katalog.
 | `DS_ACK` | dozownik → panel | `cmd_id`, wynik, nowa wersja katalogu |
 
 Komendy: `STOP`, `RESUME`, `PARAM_ADD` (szablon, wartość). Wyniki ACK: `OK`, `HALTED`, `BAD_SLOT` (szablon spoza
-zakresu / pusty), `BAD_VALUE` (NaN / inf), `FRAM_ERROR`, `STALE_NONCE`, `BAD_CMD`. `NOTE_SET` / `NOTE_SELECT` usunięte
+zakresu / pusty), `BAD_VALUE` (NaN / inf), `FRAM_ERROR`, `BUSY` (FRAM / dane zajęte), `STALE_NONCE`, `BAD_CMD`.
+STOP (safety 0) wykonywany także ze starym nonce — zatrzymanie nie szkodzi, a panel bez świeżego statusu musi móc
+zatrzymać pompy; HMAC i kontrola `seq` obowiązują. `NOTE_SET` / `NOTE_SELECT` usunięte
 2026-11-27.
 
 ## Alarmy na panelu
@@ -197,7 +199,7 @@ Uwaga: komentarze w dozowniku są po polsku (CLAUDE.md projektu) — nowe po ang
 | Z3 | `DS_STATUS` + `DS_CATALOG` (nadawanie), następna dawka, usunięcie `ChannelLabel` | dozownik | ramki w logu panelu, `bad HMAC 0`, wartości = web GUI — ✅ 2026-11-27 (dozownik `0f6381f` + ESP-NOW, panel 0.12.0: Serial `d` — 8 kanałów z nazwami, następna dawka, tracker; bad HMAC 0, replay 0) |
 | Z4 | Ekrany w symulatorze: kafelek, tabela (nazwa kanału z puli, tylko odczyt), stop / wznów, tracker z klawiaturą numeryczną | panel | układ zaakceptowany na PC — ✅ 2026-11-27 (`scr_doser.cpp`: tabela dnia, po prawej duży Tracker i STOP / Wznów na dole; tracker w 2 kolumnach z wiekiem i strzałką trendu, klawiatura numeryczna w oknie; kafelek: „HH:MM · nazwa”, „n/m dawek dziś”; bit `SF_STOPPED` w statusie — STOP widoczny także przy błędzie krytycznym) |
 | Z5 | Adapter `src/doser/`, dane na żywo, katalog, `DOSER_OFFLINE`, pamięć (Serial `i`) po klawiaturze numerycznej i czcionce z polskimi znakami | panel | stan zgodny z web GUI, alarm po odłączeniu — ✅ 2026-11-27 (panel 0.13.0: kafelek, tabela dnia, tracker na żywo; alarmy `DOSER_OFFLINE`, błąd krytyczny P1, nieudane dawki P2; heap internal 105 KB wolne, min 101 KB; dozownik z `SF_STOPPED` wgrany) |
-| Z6 | `DS_CMD` / `DS_ACK` w dozowniku + klawisze testowe Serial panelu | dozownik + panel | komendy, powtórka bez ponownego wykonania, `STALE_NONCE` |
+| Z6 | `DS_CMD` / `DS_ACK` w dozowniku + klawisze testowe Serial panelu | dozownik + panel | komendy, powtórka bez ponownego wykonania, `STALE_NONCE` — ✅ 2026-11-27 (panel 0.14.0, klawisze Serial `B` STOP, `N` RESUME, `W` / `T` PARAM_ADD, `C` powtórka, `I` stary nonce: STOP / RESUME OK, powtórka STOP i PARAM_ADD — ta sama odpowiedź, jeden rekord; RESUME ze starym nonce `STALE_NONCE`, szablon spoza zakresu `BAD_SLOT`. STOP wykonywany także ze starym nonce i zastępuje czekającą komendę — safety 0. ACK RESUME pokazuje jeszcze stan sprzed wykonania w `loop()`, wynik w następnym statusie) |
 | Z7 | Sterowanie z ekranu | panel | macierz testów niżej |
 
 ## Testy (Z7)

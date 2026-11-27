@@ -86,6 +86,30 @@ void thermoTest(char c) {
     if (!ok) Serial.println("Thermo: command not sent (no key, node offline or a command in flight)");
 }
 
+// Doser command tests (stage Z6), answer logged as "Doser: ACK ..."
+void doserTest(char c) {
+    using namespace doser;
+    bool ok = false;
+    switch (c) {
+        case 'B': ok = sendCommand(CMD_STOP); break;
+        case 'N': ok = sendCommand(CMD_RESUME); break;
+        case 'W': {  // first used template: last value + 0.1 (a real record — delete it in the web GUI)
+            const Catalog& cat = catalog();
+            for (uint8_t i = 0; i < PARAM_SLOTS; i++)
+                if (cat.params[i].flags & PF_USED) {
+                    float v = (cat.params[i].flags & PF_HAS_LAST) ? cat.params[i].last + 0.1f : 1.0f;
+                    ok = sendCommand(CMD_PARAM_ADD, i, v);
+                    break;
+                }
+            break;
+        }
+        case 'T': ok = sendCommand(CMD_PARAM_ADD, PARAM_SLOTS, 1.0f); break;  // template out of range: BAD_SLOT
+        case 'C': ok = testRepeatLast(); break;
+        case 'I': ok = testStaleNonce(); break;
+    }
+    if (!ok) Serial.println("Doser: command not sent (no key, node offline or a command in flight)");
+}
+
 void handleSerial() {
     while (Serial.available()) {
         char c = Serial.read();
@@ -108,6 +132,8 @@ void handleSerial() {
             topoffTest(c);
         } else if (c && strchr("UVMRHJFGOQZ", c)) {
             thermoTest(c);
+        } else if (c && strchr("BNWTCI", c)) {
+            doserTest(c);
         } else if (c == 'f') {
             g_perfShown = !g_perfShown;
             if (g_perfShown) lv_sysmon_show_performance(nullptr);
@@ -125,7 +151,7 @@ void setup() {
     Serial.begin(115200);
     uint32_t t0 = millis();
     while (!Serial && millis() - t0 < 1500) delay(10);
-    Serial.println("\n=== home_display-iot " PANEL_FW_VERSION ": stage 6 + D5 + T5 + Z5 (GUI, lamps, top-off, thermostat control, doser live data) ===");
+    Serial.println("\n=== home_display-iot " PANEL_FW_VERSION ": stage 6 + D5 + T5 + Z6 (GUI, lamps, top-off, thermostat control, doser commands over Serial) ===");
     Serial.printf("Chip %s rev %d, PSRAM %u B\n", ESP.getChipModel(), ESP.getChipRevision(), ESP.getPsramSize());
 
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQ_HZ);

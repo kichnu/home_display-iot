@@ -25,6 +25,8 @@ uint32_t s_ownBootId = 0;   // our request frames
 uint32_t s_txSeq = 0;
 uint32_t s_lastNotesReqMs = 0;
 uint32_t s_lastParamsReqMs = 0;
+uint32_t s_nonce = 0;       // node's current cmd_nonce (latest status or ACK)
+Command s_cmd = {};
 bool s_notesLogged = false;   // catalog completion logged once per revision
 bool s_paramsLogged = false;
 
@@ -45,7 +47,8 @@ bool sendFrame(const uint8_t* mac, FrameType type, const void* body, size_t body
         s_stats.txFail++;
         return false;
     }
-    s_stats.txReq++;
+    if (type == FT_CMD) s_stats.txCmd++;
+    else s_stats.txReq++;
     return true;
 }
 
@@ -164,6 +167,50 @@ void logParams() {
     }
 }
 
+void transmit() {
+    s_cmd.tries++;
+    s_cmd.lastMs = millis();
+    sendFrame(s_node.mac, FT_CMD, &s_cmd.body, sizeof(s_cmd.body));
+}
+
+// Start a command with the given body (cmd_id / nonce already set)
+bool start(const CmdBody& b, bool preempt) {
+    if (!s_stats.enabled || !online() || !ensurePeer(s_node.mac)) return false;
+    if (s_cmd.state == CmdState::Waiting && !preempt) return false;
+    if (s_cmd.state == CmdState::Waiting) {  // replaced: counts as finished without ACK
+        s_cmd.finished++;
+        Serial.printf("Doser: command %s replaced by %s\n", cmdName(s_cmd.body.cmd), cmdName(b.cmd));
+    }
+    s_cmd.state = CmdState::Waiting;
+    s_cmd.body = b;
+    s_cmd.tries = 0;
+    s_cmd.ack = {};
+    transmit();
+    Serial.printf("Doser: command %s tmpl %u value %.3f sent (id %08lX)\n", cmdName(b.cmd), b.tmpl, b.value,
+                  (unsigned long)b.cmd_id);
+    return true;
+}
+
+uint32_t newCmdId() {
+    uint32_t id;
+    do id = esp_random();
+    while (id == 0 || id == s_cmd.body.cmd_id);
+    return id;
+}
+
+void onAck(const uint8_t* body, size_t blen) {
+    if (blen < sizeof(AckBody)) return;
+    AckBody a;
+    memcpy(&a, body, sizeof(a));
+    s_nonce = a.cmd_nonce;
+    if (s_cmd.state != CmdState::Waiting || a.cmd_id != s_cmd.body.cmd_id) return;  // late repeat
+    s_cmd.state = CmdState::Acked;
+    s_cmd.ack = a;
+    s_cmd.finished++;
+    Serial.printf("Doser: ACK %s: %s, state %s%s, params rev %u (after %u tries)\n", cmdName(a.cmd), ackName(a.result),
+                  stateName(a.state), (a.flags & SF_STOPPED) ? " (STOP)" : "", a.params_rev, s_cmd.tries);
+}
+
 void onCatalog(const uint8_t* body, size_t blen) {
     if (blen < sizeof(CatalogHdr)) {
         s_stats.rxBadFormat++;
@@ -231,6 +278,15 @@ void begin() {
 }
 
 void update() {
+    if (s_cmd.state == CmdState::Waiting && millis() - s_cmd.lastMs >= CMD_RETRY_MS) {
+        if (s_cmd.tries >= CMD_RETRIES) {
+            s_cmd.state = CmdState::NoAck;
+            s_cmd.finished++;
+            Serial.printf("Doser: command %s — no ACK after %u tries\n", cmdName(s_cmd.body.cmd), s_cmd.tries);
+        } else {
+            transmit();
+        }
+    }
     if (!s_stats.enabled || !online()) return;
     uint32_t now = millis();
     if (!notesCurrent()) {
@@ -287,6 +343,10 @@ void handleFrame(const uint8_t* mac, int8_t rssi, const uint8_t* data, size_t le
         onCatalog(data + sizeof(h), n - sizeof(h));
         return;
     }
+    if (h.type == FT_ACK) {
+        onAck(data + sizeof(h), n - sizeof(h));
+        return;
+    }
     if (h.type != FT_STATUS || n - sizeof(h) < sizeof(StatusBody)) return;
     StatusBody b;
     memcpy(&b, data + sizeof(h), sizeof(b));
@@ -296,12 +356,60 @@ void handleFrame(const uint8_t* mac, int8_t rssi, const uint8_t* data, size_t le
     bool changed = !s_node.have || !sameKey(b, s_node.st);
     memcpy(s_node.mac, mac, 6);
     s_node.st = b;
+    s_nonce = b.cmd_nonce;
     s_node.lastMs = millis();
     s_node.lastUtc = net::timeValid() || time(nullptr) >= UTC_VALID_MIN ? time(nullptr) : 0;
     s_node.count++;
     s_node.rssi = rssi;
     s_node.have = true;
     if (changed) logStatus(s_node);
+}
+
+bool sendCommand(uint8_t cmd, uint8_t tmpl, float value) {
+    CmdBody b = {};
+    b.cmd_id = newCmdId();
+    b.cmd_nonce = s_nonce;
+    b.cmd = cmd;
+    b.tmpl = tmpl;
+    b.value = value;
+    return start(b, cmd == CMD_STOP);
+}
+
+bool testRepeatLast() {
+    if (!s_cmd.body.cmd_id) return false;
+    return start(s_cmd.body, false);
+}
+
+bool testStaleNonce() {
+    if (!s_cmd.body.cmd_id) return false;
+    CmdBody b = s_cmd.body;
+    b.cmd_id = newCmdId();
+    return start(b, false);
+}
+
+const Command& command() { return s_cmd; }
+
+const char* cmdName(uint8_t c) {
+    switch (c) {
+        case CMD_STOP: return "STOP";
+        case CMD_RESUME: return "RESUME";
+        case CMD_PARAM_ADD: return "PARAM_ADD";
+        default: return "?";
+    }
+}
+
+const char* ackName(uint8_t r) {
+    switch (r) {
+        case ACK_OK: return "OK";
+        case ACK_HALTED: return "HALTED";
+        case ACK_BAD_SLOT: return "BAD_SLOT";
+        case ACK_BAD_VALUE: return "BAD_VALUE";
+        case ACK_FRAM_ERROR: return "FRAM_ERROR";
+        case ACK_BUSY: return "BUSY";
+        case ACK_STALE_NONCE: return "STALE_NONCE";
+        case ACK_BAD_CMD: return "BAD_CMD";
+        default: return "?";
+    }
 }
 
 const Node& node() { return s_node; }
@@ -329,9 +437,9 @@ const char* channelName(uint8_t ch) {
 const Stats& stats() { return s_stats; }
 
 void printStatus() {
-    Serial.printf("Doser: rx ok %lu, bad format %lu, bad HMAC %lu, replay %lu, catalog pages %lu; tx req %lu, fail %lu\n",
+    Serial.printf("Doser: rx ok %lu, bad format %lu, bad HMAC %lu, replay %lu, catalog pages %lu; tx req %lu, cmd %lu, fail %lu\n",
                   (unsigned long)s_stats.rxOk, (unsigned long)s_stats.rxBadFormat, (unsigned long)s_stats.rxBadTag,
-                  (unsigned long)s_stats.rxReplay, (unsigned long)s_stats.rxCatalog, (unsigned long)s_stats.txReq,
+                  (unsigned long)s_stats.rxReplay, (unsigned long)s_stats.rxCatalog, (unsigned long)s_stats.txReq, (unsigned long)s_stats.txCmd,
                   (unsigned long)s_stats.txFail);
     if (!s_node.have) {
         Serial.println("Doser: no status yet");

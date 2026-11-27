@@ -8,7 +8,7 @@
 // frames never validate against each other.
 //
 // Stage Z3: DS_STATUS (broadcast) and the catalog (note texts, tracker templates with the last values).
-// Commands DS_CMD / DS_ACK come in stage Z6 (STOP, RESUME, PARAM_ADD).
+// Stage Z6: commands DS_CMD / DS_ACK (STOP, RESUME, PARAM_ADD).
 
 #include <stddef.h>
 #include <stdint.h>
@@ -35,10 +35,37 @@ constexpr uint8_t NOTE_NONE       = 0xFF;       // ChStatus.note_idx: channel ha
 
 enum FrameType : uint8_t {
     FT_STATUS      = 1,   // node → broadcast, StatusBody
-    FT_CMD         = 2,   // panel → node (stage Z6)
-    FT_ACK         = 3,   // node → panel (stage Z6)
+    FT_CMD         = 2,   // panel → node (unicast), CmdBody
+    FT_ACK         = 3,   // node → panel (unicast), AckBody
     FT_CATALOG     = 4,   // node → broadcast: CatalogHdr + entries (after a change or a request)
     FT_CATALOG_REQ = 5,   // panel → node: CatalogReq
+};
+
+// Commands (stage Z6). The panel repeats a command every CMD_RETRY_MS, at most CMD_RETRIES times, with
+// the same cmd_id; the node executes a cmd_id once and answers repeats with the stored ACK.
+// A command must echo the cmd_nonce of the last status / ACK; the node draws a new nonce after every
+// command it accepted (any result except STALE_NONCE), so a recorded frame is useless.
+// Exception: STOP is executed also with a stale nonce (safety 0 — stopping can never do harm, and a
+// panel that missed the last status must still stop the pumps); HMAC and the seq replay check still apply.
+// The node checks every rule itself (same gate as its web API) — the panel only greys out buttons.
+constexpr uint32_t CMD_RETRY_MS = 250;
+constexpr uint8_t  CMD_RETRIES  = 8;
+
+enum CmdCode : uint8_t {
+    CMD_STOP      = 1,   // emergency stop: all pumps and the master relay off, scheduler off (FRAM)
+    CMD_RESUME    = 2,   // master relay and scheduler on; refused while a critical error is latched
+    CMD_PARAM_ADD = 3,   // new tracker measurement: tmpl + value, time from the node's RTC
+};
+
+enum AckResult : uint8_t {
+    ACK_OK          = 0,
+    ACK_HALTED      = 1,   // RESUME refused: critical error — clear it on the node / web GUI
+    ACK_BAD_SLOT    = 2,   // template out of range or unused
+    ACK_BAD_VALUE   = 3,   // NaN / inf
+    ACK_FRAM_ERROR  = 4,
+    ACK_BUSY        = 5,   // FRAM / user data busy — repeat later (new cmd_id)
+    ACK_STALE_NONCE = 6,   // cmd_nonce does not match — nothing done
+    ACK_BAD_CMD     = 7,   // unknown command / argument
 };
 
 // Doser state
@@ -132,6 +159,27 @@ struct ParamEntry {            // 41 B
     float    prev;             // the one before it (trend arrow)
 };
 
+struct CmdBody {                // 16 B
+    uint32_t cmd_id;           // non-zero, new for every command (repeats keep it)
+    uint32_t cmd_nonce;        // from the last status / ACK
+    uint8_t  cmd;              // CmdCode
+    uint8_t  tmpl;             // PARAM_ADD: template slot
+    uint8_t  reserved[2];
+    float    value;            // PARAM_ADD: measurement
+};
+
+struct AckBody {                // 16 B
+    uint32_t cmd_id;
+    uint32_t cmd_nonce;        // current nonce after this command (next command may use it at once)
+    uint8_t  cmd;              // CmdCode
+    uint8_t  result;           // AckResult
+    uint8_t  state;            // DoserState when answering — STOP / RESUME finish in the node's loop(), so
+                               // RESUME still shows the stop here; the next status has the result
+    uint8_t  flags;            // StatusBody flags after the command (SF_STOPPED)
+    uint16_t params_rev;       // PARAM_ADD: tracker revision with the new record
+    uint16_t reserved;
+};
+
 struct CatalogReq {
     uint8_t part;              // CatalogPart
     uint8_t page;              // 0xFF = all pages
@@ -146,6 +194,8 @@ static_assert(sizeof(ChStatus) == 14, "ChStatus size");
 static_assert(sizeof(StatusBody) == 182, "StatusBody size");
 static_assert(sizeof(FrameHdr) + sizeof(StatusBody) + TAG_LEN <= FRAME_MAX, "status frame too long");
 static_assert(sizeof(ParamEntry) == 41, "ParamEntry size");
+static_assert(sizeof(CmdBody) == 16, "CmdBody size");
+static_assert(sizeof(AckBody) == 16, "AckBody size");
 static_assert(sizeof(FrameHdr) + sizeof(CatalogHdr) + NOTES_PER_PAGE * sizeof(NoteEntry) + TAG_LEN <= FRAME_MAX,
               "notes page too long");
 static_assert(sizeof(FrameHdr) + sizeof(CatalogHdr) + PARAMS_PER_PAGE * sizeof(ParamEntry) + TAG_LEN <= FRAME_MAX,
