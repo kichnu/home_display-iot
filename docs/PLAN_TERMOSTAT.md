@@ -72,6 +72,8 @@ odrzucany — nie dotyczy, termostat jest na 1.2.0). Brakuje modelu i wyświetla
 - Ekran L2: podsumowanie (status, pierwszy alarm, stan) · duża temperatura z grzałką i wentylatorem · rząd 1:
   Auto, Serwis, Wycisz alarm, Kasuj awarię czujnika · rząd 2 (aktywny tylko w Serwisie): Grzałka ON/OFF,
   Wentylator ON/OFF, ▼ % ▲.
+  Zmiana 2026-11-27: „Wycisz alarm” i „Kasuj awarię” zawsze antracytowe z pomarańczową ramką (nieaktywne —
+  przygaszony napis); podpowiedź „Ręczne sterowanie tylko w trybie Serwis” nad rzędem 2 usunięta.
 - T6 (decyzja 2026-11-27): tylko na L2 — pod kontrolkami grzałki i wentylatora wiersz „Ostatnie 24 h: 1,23 kWh”
   (jak pionowy blok w web GUI); kafelek L1 bez zmian.
 - Każdy przycisk: „wysłano” do ACK i następnego statusu, potem toast z wynikiem (jak dolewka).

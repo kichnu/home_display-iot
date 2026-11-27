@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <initializer_list>
+
 #include "gui_internal.h"
 
 namespace gui {
@@ -136,6 +138,21 @@ void setChecked(lv_obj_t* o, bool on) {
 
 // "Sent" mark right after the tap — the button keeps its state until the node answers
 void setSent(lv_obj_t* o, bool on) { lv_obj_set_style_border_width(o, on ? 4 : 0, 0); }
+
+// Alarm action (Mute / sensor fault reset): anthracite like the other buttons with an orange outline,
+// also while disabled; the accent "sent" outline wins
+void setAlarmAction(lv_obj_t* o, bool enabled, bool sent) {
+    for (lv_style_selector_t sel : {(lv_style_selector_t)0, (lv_style_selector_t)LV_STATE_DISABLED}) {
+        lv_obj_set_style_bg_color(o, color(C_SURFACE2), sel);
+        lv_obj_set_style_border_color(o, color(sent ? C_ACCENT : C_P2), sel);
+        lv_obj_set_style_border_width(o, sent ? 4 : 3, sel);
+    }
+    // Disabled: no grey filter of the theme (it lightens the anthracite) — only the label is muted
+    lv_obj_set_style_color_filter_opa(o, LV_OPA_TRANSP, LV_STATE_DISABLED);
+    setEnabled(o, enabled);
+    lv_obj_t* l = lv_obj_get_child(o, 0);
+    if (l) lv_obj_set_style_text_color(l, color(enabled ? C_TEXT : C_MUTED), 0);
+}
 
 // Indicator row: name, coloured dot, value
 lv_obj_t* indicator(lv_obj_t* parent, const char* name, lv_obj_t** dot, lv_obj_t** value) {
@@ -290,15 +307,11 @@ void refreshControls() {
     bool pendingMute = t.pending == ThermoPending::Mute;
     bool allMuted = mutable_ && !(mutable_ & ~t.muted);
     lv_label_set_text(s_btnMuteLabel, allMuted ? LV_SYMBOL_MUTE "  Wyciszono" : LV_SYMBOL_MUTE "  Wycisz alarm");
-    lv_obj_set_style_bg_color(s_btnMute, color(mutable_ && !allMuted ? C_P2 : C_SURFACE2), 0);
-    setSent(s_btnMute, pendingMute);
-    setEnabled(s_btnMute, c && mutable_ && !allMuted && (!busy() || pendingMute));
+    setAlarmAction(s_btnMute, c && mutable_ && !allMuted && (!busy() || pendingMute), pendingMute);
 
     bool fault = on && (t.alarms & THERMO_AL_SENSOR_FAULT);
     bool pendingReset = t.pending == ThermoPending::SensorReset;
-    lv_obj_set_style_bg_color(s_btnReset, color(fault ? C_P1 : C_SURFACE2), 0);  // red also read only
-    setSent(s_btnReset, pendingReset);
-    setEnabled(s_btnReset, c && fault && (!busy() || pendingReset));
+    setAlarmAction(s_btnReset, c && fault && (!busy() || pendingReset), pendingReset);
 
     // Manual row: current state on the buttons (as the web GUI), Service Mode only
     bool man = manualEnabled();
@@ -319,7 +332,6 @@ void refreshControls() {
 
     if (!on) lv_label_set_text(s_manualHint, "");
     else if (!t.controls) lv_label_set_text(s_manualHint, "Sterowanie niedostępne (brak klucza w tym buildzie)");
-    else if (t.autoMode) lv_label_set_text(s_manualHint, "Ręczne sterowanie tylko w trybie Serwis");
     else lv_label_set_text(s_manualHint, "");
 }
 }  // namespace
