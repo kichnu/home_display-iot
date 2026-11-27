@@ -11,7 +11,7 @@ namespace gui {
 // Severity: status colour of tiles / rows and alarm priority (ISA-18.2 style, P1 highest)
 enum class Sev : uint8_t { Ok, P3, P2, P1, Offline };
 
-enum class Screen : uint8_t { Overview, Lamps, Programs, Alarms, Topoff, Thermo };
+enum class Screen : uint8_t { Overview, Lamps, Programs, Alarms, Topoff, Thermo, Doser, DoserTracker };
 
 // Same values as the lamp protocol (LampMode)
 enum LampMode : uint8_t { MODE_AUTO = 0, MODE_TEST = 1, MODE_NIGHT = 2 };
@@ -185,6 +185,64 @@ struct ThermoView {
     uint8_t pendingFan;
 };
 
+// ---- Doser node (docs/PLAN_DOZOWNIK.md) ----
+
+// Same values as doser::DoserState
+enum DoserState : uint8_t { DZ_RUNNING = 0, DZ_STOPPED, DZ_HALTED };
+// Same values as doser::CritError (node's CriticalErrorType)
+enum DoserCrit : uint8_t { DZ_CRIT_NONE = 0, DZ_CRIT_PUMP_TIMEOUT = 4, DZ_CRIT_FRAM = 5, DZ_CRIT_RTC = 6 };
+
+constexpr int DOSER_CHANNELS = 8;
+constexpr int DOSER_PARAMS = 20;
+constexpr int DOSER_ENTRY_LEN = 10;   // tracker keypad: characters of a value
+
+struct DoserChannel {
+    char name[32];         // selected note (channel name), "" = no name
+    bool enabled;          // switched on in the node's config
+    bool valid;            // config complete and valid
+    bool dosingDay;        // today is one of the channel's days
+    bool duration;         // air pump: seconds instead of ml
+    uint16_t todayX10;     // dosed today ×10
+    uint16_t dailyX10;     // daily dose ×10
+    uint8_t done;          // events completed today
+    uint8_t planned;       // events planned today
+    uint8_t failed;        // events failed today (also a dose cut by STOP)
+    time_t next;           // next scheduled dose, 0 = none
+};
+
+struct DoserParam {
+    bool used;
+    char name[20];
+    char unit[8];
+    bool hasLast;
+    float last;
+    time_t lastTime;
+    bool hasPrev;
+    float prev;
+};
+
+enum class DoserPending : uint8_t { None, Stop, Resume, Param };
+
+struct DoserView {
+    bool present;            // a status was ever received
+    bool online;             // status within the last 15 s
+    bool controls;           // commands available (panel: from stage Z6)
+    time_t lastSeen;
+    char name[32];
+    uint8_t state;           // DoserState
+    bool stopped;            // STOP active (also while halted: state shows DZ_HALTED)
+    uint8_t critError;       // DoserCrit
+    uint8_t critChannel;     // with DZ_CRIT_PUMP_TIMEOUT
+    int8_t activeChannel;    // pump running now, −1 = none
+    uint16_t activeLeftS;
+    bool namesLoaded;        // note texts (channel names) received
+    bool paramsLoaded;       // tracker catalog received
+    DoserChannel ch[DOSER_CHANNELS];
+    DoserParam params[DOSER_PARAMS];
+    DoserPending pending;    // command sent, waiting for the ACK
+    uint8_t pendingParam;    // with DoserPending::Param
+};
+
 struct Program {
     uint64_t id;
     char name[24];
@@ -216,6 +274,7 @@ struct Model {
     LampGroup lamps;
     TopoffView topoff;
     ThermoView thermo;
+    DoserView doser;
     Program programs[MAX_PROGRAMS];
     int programCount;
     bool programsLoading;
@@ -243,6 +302,11 @@ public:
     virtual void thermoSensorReset() = 0;              // clear the sensor fault latch (after confirmation)
     virtual void thermoHeater(bool on) = 0;            // manual heater (Service Mode)
     virtual void thermoFan(uint8_t pct) = 0;           // manual fan 0–100 % (Service Mode)
+    // Doser node: STOP without confirmation (safety 0), RESUME after confirmation, refused by the node
+    // with a critical error; a new tracker measurement (the node stamps it with its RTC time)
+    virtual void doserStop() = 0;
+    virtual void doserResume() = 0;
+    virtual void doserParamAdd(uint8_t tmpl, float value) = 0;
 };
 
 }  // namespace gui

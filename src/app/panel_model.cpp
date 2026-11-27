@@ -319,6 +319,10 @@ public:
         s_thermo.fan = pct;
         thermoSend(ThermoPending::Fan, thermo::CMD_FAN, pct);
     }
+    // Doser commands come in stage Z6 (DoserView::controls stays false until then)
+    void doserStop() override {}
+    void doserResume() override {}
+    void doserParamAdd(uint8_t, float) override {}
 
 private:
     static void refused() {

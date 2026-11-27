@@ -42,6 +42,8 @@ const char* screenTitle(Screen s) {
         case Screen::Alarms: return "Alarmy";
         case Screen::Topoff: return "Dolewka";
         case Screen::Thermo: return "Termostat";
+        case Screen::Doser: return "Dozownik";
+        case Screen::DoserTracker: return "Tracker";
     }
     return "";
 }
@@ -104,6 +106,8 @@ void refreshScreen() {
         case Screen::Alarms: alarms::refresh(); break;
         case Screen::Topoff: topoff::refresh(); break;
         case Screen::Thermo: thermo::refresh(); break;
+        case Screen::Doser: doser::refresh(); break;
+        case Screen::DoserTracker: doserTracker::refresh(); break;
     }
 }
 
@@ -112,6 +116,8 @@ void goBack() {
         case Screen::Lamps: navigate(Screen::Overview); break;
         case Screen::Topoff: navigate(Screen::Overview); break;
         case Screen::Thermo: navigate(Screen::Overview); break;
+        case Screen::Doser: navigate(Screen::Overview); break;
+        case Screen::DoserTracker: navigate(Screen::Doser); break;
         case Screen::Programs: navigate(Screen::Lamps); break;
         case Screen::Alarms: navigate(s_prevScreen == Screen::Alarms ? Screen::Overview : s_prevScreen); break;
         default: break;
@@ -299,6 +305,17 @@ Sev thermoSev() {
     return worst;
 }
 
+Sev doserSev() {
+    if (!g.m->doser.present || !g.m->doser.online) return Sev::Offline;
+    Sev worst = Sev::Ok;
+    for (int i = 0; i < g.m->alarmCount; i++) {
+        const Alarm& a = g.m->alarms[i];
+        if ((a.target == Screen::Doser || a.target == Screen::DoserTracker) && (uint8_t)a.prio > (uint8_t)worst)
+            worst = a.prio;
+    }
+    return worst;
+}
+
 int lampsOnline() {
     int n = 0;
     for (int i = 0; i < g.m->lamps.count; i++)
@@ -435,6 +452,8 @@ void navigate(Screen s) {
         case Screen::Alarms: alarms::build(); break;
         case Screen::Topoff: topoff::build(); break;
         case Screen::Thermo: thermo::build(); break;
+        case Screen::Doser: doser::build(); break;
+        case Screen::DoserTracker: doserTracker::build(); break;
     }
     refreshShell();
 }

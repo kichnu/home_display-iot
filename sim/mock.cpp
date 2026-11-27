@@ -24,8 +24,9 @@ constexpr uint32_t CMD_DELAY_MS = 900;
 constexpr uint32_t PROGRAMS_SLOW_MS = 2000;
 
 // Alarm slots (since_ index): first time a condition was seen
-enum { A_OFF0, A_OFF1, A_FRAM0, A_RTC1, A_MISMATCH, A_DOSING, A_WIFI, A_T_OFFLINE, A_T_BIT0 };  // + 9 top-off bits
-enum { A_TH_OFFLINE = A_T_BIT0 + 9, A_TH_BIT0 };  // + 5 thermostat bits (since_[24])
+enum { A_OFF0, A_OFF1, A_FRAM0, A_RTC1, A_MISMATCH, A_WIFI, A_T_OFFLINE, A_T_BIT0 };  // + 9 top-off bits
+enum { A_TH_OFFLINE = A_T_BIT0 + 9, A_TH_BIT0 };  // + 5 thermostat bits
+enum { A_D_OFFLINE = A_TH_BIT0 + 5, A_D_CRIT, A_D_FAIL0 };  // + 8 doser channels (since_[40])
 
 // Top-off simulation: shortened times so a session is watchable
 constexpr uint32_t T_PORTION_MS = 4000;  // node: dose from the calibration (~30 s)
@@ -40,6 +41,26 @@ const int16_t TH_TEMPS[] = {2440, 2540, 2660, 2780, 2270};
 constexpr int TH_TEMP_STEPS = sizeof(TH_TEMPS) / sizeof(TH_TEMPS[0]);
 constexpr uint32_t TH_SERVICE_S = 15 * 60;
 constexpr uint32_t TH_CMD_MS = 900;
+// Doser: channels like the real node (names = selected notes), a dose takes 8 s here
+struct DoserDef {
+    const char* name;
+    bool enabled, valid, duration;
+    uint16_t dailyX10;
+    uint8_t events;
+    int nextMin;   // minutes from now to the next dose
+};
+const DoserDef D_CH[8] = {
+    {"BALING ATI - Essentials KH", true, true, false, 350, 3, 28},
+    {"BALING - ATI - Essentials Ca", true, true, false, 250, 3, 88},
+    {"Phytoplancton", true, true, false, 1000, 5, 163},
+    {"NO3PO4 Control", true, true, false, 10, 1, 21 * 60},
+    {"", false, false, false, 75, 0, 0},
+    {"", false, false, false, 100, 0, 0},
+    {"", false, false, false, 60, 0, 0},
+    {"Phytoplancton-air ventilation", true, true, true, 300, 4, 13},
+};
+constexpr uint32_t D_DOSE_MS = 8000;
+constexpr uint32_t D_CMD_MS = 900;
 
 void copy(char* dst, size_t n, const char* src) { snprintf(dst, n, "%s", src); }
 }  // namespace
@@ -49,7 +70,7 @@ void Mock::help() {
         "\nGUI simulator — keys (focus on the window):\n"
         "  1  Lampa czarna offline / online       2  Lampa biała: awaria FRAM\n"
         "  3  Lampa czarna: awaria RTC            4  rozjazd: Lampa czarna w trybie Noc\n"
-        "  5  Dozownik: alarm P1                  6  Dolewka: poziom zbiornika 42 / 25 / 12 %%\n"
+        "  5  Dozownik: timeout pompy (P1)                 6  Dolewka: poziom zbiornika 42 / 25 / 12 %%\n"
         "  7  następne polecenie bez ACK          8  Wi-Fi panelu wył. / wł.\n"
         "  9  czas nieważny / ważny               0  wolne pobieranie listy programów\n"
         "  d  Dolewka: limit dobowy (alarm P1)    e  Dolewka: brak odczytu ToF (szacunek)\n"
@@ -57,6 +78,8 @@ void Mock::help() {
         "  t  Termostat: temperatura (grzeje / bufor / chłodzi / za ciepło / za zimno)\n"
         "  f  Termostat: czujnik uszkodzony / OK  g  Termostat: awaria FRAM/RTC\n"
         "  r  Termostat: grzałka nieskuteczna     n  Termostat offline / online\n"
+        "  a  Dozownik: dawka teraz (8 s)        b  Dozownik: nieudana dawka CH2\n"
+        "  c  Dozownik offline / online          i  Dozownik: katalog nazw / trackera ładuje się\n"
         "  s  wygaszacz teraz                     h  ta pomoc\n"
         "Screensaver also after 60 s without mouse input.\n\n");
 }
@@ -83,12 +106,13 @@ void Mock::init() {
     m.tileCount = 5;
     NodeTile* t = m.tiles;
     t[0] = {"Dolewka", Sev::Ok, "", "", true, Screen::Topoff};
-    t[1] = {"Dozownik", Sev::Ok, "4 kanały OK", "następna dawka 18:00", false, Screen::Overview};
+    t[1] = {"Dozownik", Sev::Ok, "", "", true, Screen::Doser};
     t[2] = {"Termostat", Sev::Ok, "", "", true, Screen::Thermo};
     t[3] = {"Timer", Sev::Ok, "3/4 włączone", "CO₂ do 20:00", false, Screen::Overview};
     t[4] = {"Panel", Sev::Ok, "Wi-Fi -59 dBm", "FW 0.11.0", false, Screen::Overview};
     topoffInit();
     thermoInit();
+    doserInit();
     fillPrograms();
     derive();
 }
@@ -118,6 +142,7 @@ void Mock::derive() {
     for (int i = 0; i < 2; i++) lg.lamps[i].online = !offline_[i];
     topoffDerive();
     thermoDerive();
+    doserDerive();
 
     // Group mode / program: first online lamp (majority with two lamps is the same thing)
     int ref = -1;
@@ -152,7 +177,20 @@ void Mock::derive() {
         a.since = since_[slot];
         a.target = target;
     };
-    add(dosingP1_, A_DOSING, Sev::P1, "Dozownik", "pompa 2 pracuje za długo", Screen::Overview);
+    // Doser: offline = P2, critical error P1 (cleared only on the node), failed doses P2 per channel
+    const DoserView& dz = m.doser;
+    add(dz.present && !dz.online, A_D_OFFLINE, Sev::P2, "Dozownik", "brak łączności", Screen::Doser);
+    {
+        char text[64];
+        snprintf(text, sizeof(text), "pompa CH%u pracowała za długo — kasowanie na dozowniku", dz.critChannel + 1);
+        add(dz.online && dz.critError != DZ_CRIT_NONE, A_D_CRIT, Sev::P1, "Dozownik", text, Screen::Doser);
+    }
+    for (int i = 0; i < DOSER_CHANNELS; i++) {
+        char text[64];
+        const char* nm = dz.ch[i].name[0] ? dz.ch[i].name : "";
+        snprintf(text, sizeof(text), "CH%d %s: nieudana dawka (%u)", i + 1, nm, dz.ch[i].failed);
+        add(dz.online && dz.ch[i].failed, A_D_FAIL0 + i, Sev::P2, "Dozownik", text, Screen::Doser);
+    }
     add(offline_[0], A_OFF0, Sev::P2, "Lampa biała", "brak łączności", Screen::Lamps);
     add(offline_[1], A_OFF1, Sev::P2, "Lampa czarna", "brak łączności", Screen::Lamps);
     add(lg.lamps[0].flags & LAMP_FLAG_FRAM, A_FRAM0, Sev::P2, "Lampa biała", "awaria FRAM — praca z RAM",
@@ -181,8 +219,21 @@ void Mock::derive() {
         return a.since < b.since;
     });
 
-    m.tiles[1].status = dosingP1_ ? Sev::P1 : Sev::Ok;
-    copy(m.tiles[1].line1, sizeof(m.tiles[1].line1), dosingP1_ ? "alarm: pompa 2" : "4 kanały OK");
+    // Doser tile: nearest dose, doses of the day / Stopped / Halted
+    {
+        NodeTile& t = m.tiles[1];
+        Sev worst = Sev::Ok;
+        for (int i = 0; i < m.alarmCount; i++)
+            if (m.alarms[i].target == Screen::Doser && (uint8_t)m.alarms[i].prio > (uint8_t)worst)
+                worst = m.alarms[i].prio;
+        t.status = dz.online ? worst : Sev::Offline;
+        if (!dz.online) {
+            copy(t.line1, sizeof(t.line1), "Brak łączności");
+            copy(t.line2, sizeof(t.line2), "");
+        } else {
+            gui::doserTileLines(dz, t.line1, sizeof(t.line1), t.line2, sizeof(t.line2));
+        }
+    }
     // Top-off tile: worst alarm of the node
     {
         NodeTile& t = m.tiles[0];
@@ -228,6 +279,7 @@ void Mock::tick(uint32_t nowMs) {
     nowMs_ = nowMs;
     topoffTick(nowMs);
     thermoTick(nowMs);
+    doserTick(nowMs);
     LampGroup& lg = model.lamps;
     if (nowMs - lastHbMs_ >= 15000) {  // heartbeats: lastSeen of online lamps
         lastHbMs_ = nowMs;
@@ -633,6 +685,162 @@ void Mock::thermoFan(uint8_t pct) {
     thermoSend(ThermoPending::Fan);
 }
 
+// ---- doser ----
+
+void Mock::doserInit() {
+    DoserView& d = model.doser;
+    d.present = true;
+    d.online = true;
+    d.controls = true;
+    d.lastSeen = time(nullptr);
+    copy(d.name, sizeof(d.name), "DOZER");
+    d.namesLoaded = true;
+    d.paramsLoaded = true;
+    time_t now = time(nullptr);
+    for (int i = 0; i < DOSER_CHANNELS; i++) {
+        const DoserDef& s = D_CH[i];
+        DoserChannel& c = d.ch[i];
+        copy(c.name, sizeof(c.name), s.name);
+        c.enabled = s.enabled;
+        c.valid = s.valid;
+        c.duration = s.duration;
+        c.dosingDay = s.valid;
+        c.dailyX10 = s.dailyX10;
+        c.planned = s.events;
+        c.done = s.events > 1 ? s.events - 1 : (i == 3 ? 1 : 0);
+        c.todayX10 = s.events ? (uint16_t)(s.dailyX10 * c.done / s.events) : 0;
+        c.next = s.valid && s.nextMin ? now - now % 60 + s.nextMin * 60 : 0;
+    }
+    struct P {
+        const char* name;
+        const char* unit;
+        float last, prev;
+        int agoH;
+        bool prevOk;
+    };
+    const P ps[] = {{"Wartość kH", "°n", 6.0f, 9.1f, 5 * 24 + 3, true},  {"Zawartość Ca", "ppm", 431, 0, 167 * 24, false},
+                    {"pH", "deg.", 8.0f, 8.0f, 103 * 24, true},          {"NO3", "ppm", 2.0f, 1.0f, 5 * 24, true},
+                    {"PO4", "ppm", 0.05f, 0.05f, 5 * 24, true},          {"Mg+", "ppm", 1450, 1410, 5 * 24, true},
+                    {"Ca+", "ppm", 440, 430, 5 * 24, true},              {"Temperatura testu", "°C", 0, 0, 0, false}};
+    for (int i = 0; i < (int)(sizeof(ps) / sizeof(ps[0])); i++) {
+        DoserParam& p = d.params[i];
+        p.used = true;
+        copy(p.name, sizeof(p.name), ps[i].name);
+        copy(p.unit, sizeof(p.unit), ps[i].unit);
+        p.hasLast = ps[i].agoH > 0;
+        p.last = ps[i].last;
+        p.lastTime = now - ps[i].agoH * 3600;
+        p.hasPrev = ps[i].prevOk;
+        p.prev = ps[i].prev;
+    }
+    d.activeChannel = -1;
+}
+
+void Mock::doserDerive() {
+    DoserView& d = model.doser;
+    d.online = !doserOffline_;
+    if (d.online) d.lastSeen = time(nullptr);
+    d.critError = doserCrit_ ? DZ_CRIT_PUMP_TIMEOUT : DZ_CRIT_NONE;
+    d.critChannel = 1;
+    d.state = doserCrit_ ? DZ_HALTED : doserStopped_ ? DZ_STOPPED : DZ_RUNNING;
+    d.stopped = doserStopped_;
+}
+
+void Mock::doserSend(DoserPending p) {
+    DoserView& d = model.doser;
+    if (d.pending != DoserPending::None || !d.online) return;
+    d.pending = p;
+    doserCmdDueMs_ = nowMs_ + D_CMD_MS;
+    model.version++;
+}
+
+void Mock::doserTick(uint32_t nowMs) {
+    DoserView& d = model.doser;
+    bool changed = false;
+    // Running dose: the channel with the nearest dose
+    if (doserDoseEndMs_) {
+        if (d.activeChannel < 0) {
+            int best = -1;
+            for (int i = 0; i < DOSER_CHANNELS; i++)
+                if (d.ch[i].enabled && d.ch[i].next && (best < 0 || d.ch[i].next < d.ch[best].next)) best = i;
+            d.activeChannel = (int8_t)(best < 0 ? 0 : best);
+            changed = true;
+        }
+        int32_t left = (int32_t)(doserDoseEndMs_ - nowMs);
+        uint16_t s = left > 0 ? (uint16_t)((left + 999) / 1000) : 0;
+        if (s != d.activeLeftS) {
+            d.activeLeftS = s;
+            changed = true;
+        }
+        if (left <= 0) {
+            DoserChannel& c = d.ch[d.activeChannel];
+            doserDoseEndMs_ = 0;
+            c.done++;
+            c.todayX10 = (uint16_t)(c.todayX10 + c.dailyX10 / (c.planned ? c.planned : 1));
+            c.next = c.done < c.planned ? c.next + 2 * 3600 : c.next + 24 * 3600;
+            changed = true;
+        }
+    } else if (d.activeChannel >= 0) {
+        d.activeChannel = -1;
+        changed = true;
+    }
+
+    if (doserCmdDueMs_ && (int32_t)(nowMs - doserCmdDueMs_) >= 0) {
+        doserCmdDueMs_ = 0;
+        DoserPending p = d.pending;
+        d.pending = DoserPending::None;
+        changed = true;
+        if (rejectNext_ || !d.online) {
+            rejectNext_ = false;
+            gui::toast("Dozownik: brak potwierdzenia — sprawdź stan", Sev::P2);
+        } else {
+            switch (p) {
+                case DoserPending::Stop:
+                    if (doserDoseEndMs_) {  // node: the running dose counts as failed
+                        doserDoseEndMs_ = 0;
+                        d.ch[d.activeChannel].failed++;
+                    }
+                    doserStopped_ = true;
+                    gui::toast("Dozownik: STOP — pompy i przekaźnik główny wyłączone");
+                    break;
+                case DoserPending::Resume:
+                    if (doserCrit_) gui::toast("Dozownik odrzucił: błąd krytyczny — kasowanie na dozowniku", Sev::P2);
+                    else {
+                        doserStopped_ = false;
+                        gui::toast("Dozownik: dozowanie wznowione");
+                    }
+                    break;
+                case DoserPending::Param: {
+                    DoserParam& pr = d.params[d.pendingParam];
+                    pr.hasPrev = pr.hasLast;
+                    pr.prev = pr.last;
+                    pr.hasLast = true;
+                    pr.last = doserPendingValue_;
+                    pr.lastTime = time(nullptr);
+                    gui::toast("Dozownik: pomiar zapisany");
+                    break;
+                }
+                default: break;
+            }
+        }
+    }
+    if (changed) derive();
+}
+
+void Mock::doserStop() {
+    // STOP goes even while another command waits (node: last command wins)
+    model.doser.pending = DoserPending::None;
+    doserSend(DoserPending::Stop);
+}
+
+void Mock::doserResume() { doserSend(DoserPending::Resume); }
+
+void Mock::doserParamAdd(uint8_t tmpl, float value) {
+    model.doser.pendingParam = tmpl;
+    doserPendingValue_ = value;
+    doserSend(DoserPending::Param);
+}
+
 void Mock::key(char k) {
     LampGroup& lg = model.lamps;
     switch (k) {
@@ -643,7 +851,25 @@ void Mock::key(char k) {
         case '2': lg.lamps[0].flags ^= LAMP_FLAG_FRAM; break;
         case '3': lg.lamps[1].flags ^= LAMP_FLAG_RTC; break;
         case '4': lg.lamps[1].mode = lg.lamps[1].mode == MODE_NIGHT ? lg.lamps[0].mode : (uint8_t)MODE_NIGHT; break;
-        case '5': dosingP1_ = !dosingP1_; break;
+        case '5':
+            doserCrit_ = !doserCrit_;
+            if (doserCrit_ && doserDoseEndMs_) {  // node: pump cut, dose failed
+                doserDoseEndMs_ = 0;
+                model.doser.ch[model.doser.activeChannel].failed++;
+            }
+            break;
+        case 'a':
+            if (!doserDoseEndMs_ && !doserStopped_ && !doserCrit_) doserDoseEndMs_ = nowMs_ + D_DOSE_MS;
+            break;
+        case 'b': model.doser.ch[1].failed = model.doser.ch[1].failed ? 0 : 1; break;
+        case 'c':
+            doserOffline_ = !doserOffline_;
+            if (!doserOffline_) model.doser.lastSeen = time(nullptr);
+            break;
+        case 'i':
+            model.doser.namesLoaded = !model.doser.namesLoaded;
+            model.doser.paramsLoaded = model.doser.namesLoaded;
+            break;
         case '6':
             topoffLevel_ = (topoffLevel_ + 1) % 3;
             model.topoff.resPct = (uint8_t)T_LEVELS[topoffLevel_];

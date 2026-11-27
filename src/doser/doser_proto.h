@@ -54,6 +54,7 @@ enum CritError : uint8_t {
 };
 
 // StatusBody.flags
+constexpr uint8_t SF_STOPPED     = 0x01;  // STOP by the user active (also while DS_HALTED hides it)
 constexpr uint8_t SF_TIME_VALID  = 0x80;  // utc is a real time
 
 // ChStatus.flags

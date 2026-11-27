@@ -22,4 +22,7 @@ void showScreensaver();
 // Texts of the "Termostat" tile (panel adapter and simulator): temperature / state or Service countdown
 void thermoTileLines(const ThermoView& t, char* line1, size_t n1, char* line2, size_t n2);  // also after SCREENSAVER_S without touch
 
+// Texts of the "Dozownik" tile: nearest dose / doses of the day or Stopped / Halted
+void doserTileLines(const DoserView& d, char* line1, size_t n1, char* line2, size_t n2);
+
 }  // namespace gui

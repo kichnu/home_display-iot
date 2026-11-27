@@ -57,6 +57,9 @@ The panel GUI (`src/gui/`, LVGL only) also runs on the PC in an 800x480 SDL2 win
 alarms, command without ACK, no Wi-Fi, top-off reservoir level / daily limit / no ToF reading / offline /
 auto cycle, thermostat temperature / sensor fault / FRAM-RTC / trend / offline, ...; `h` prints the list). The
 top-off screen (tile "Dolewka") and the thermostat screen (tile "Termostat", stage T2) answer commands from the mock.
+The doser screen (tile "Dozownik", stage Z4): day plan of the enabled channels (name = selected note, dosed
+today / daily dose, events done / planned, failed, next dose), STOP / Wznów and the tracker with a numeric keypad;
+keys `5` pump timeout, `a` dose now, `b` failed dose, `c` offline, `i` catalog loading.
 
 ```sh
 sudo apt install libsdl2-dev                     # once

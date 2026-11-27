@@ -28,6 +28,9 @@ public:
     void thermoSensorReset() override;
     void thermoHeater(bool on) override;
     void thermoFan(uint8_t pct) override;
+    void doserStop() override;
+    void doserResume() override;
+    void doserParamAdd(uint8_t tmpl, float value) override;
 
 private:
     void derive();  // group state + alarms from the raw state, bumps model.version
@@ -41,12 +44,22 @@ private:
     void thermoTick(uint32_t nowMs);  // Service Mode countdown, command answers
     void thermoDerive();              // heater / fan / state in Auto, alarms, status, tile
     void thermoSend(gui::ThermoPending p);
+    void doserInit();
+    void doserTick(uint32_t nowMs);   // running dose, command answers
+    void doserDerive();               // state from the raw flags
+    void doserSend(gui::DoserPending p);
 
     // Raw state the keys toggle
     bool offline_[2] = {false, false};
     time_t offlineSince_[2] = {0, 0};
-    time_t since_[24] = {};
-    bool dosingP1_ = false;
+    time_t since_[40] = {};
+    // Doser raw state
+    bool doserCrit_ = false;       // pump timeout latched (key 5)
+    bool doserOffline_ = false;    // key c
+    bool doserStopped_ = false;
+    uint32_t doserDoseEndMs_ = 0;  // running dose (key a)
+    uint32_t doserCmdDueMs_ = 0;
+    float doserPendingValue_ = 0;
     // Top-off raw state
     bool topoffOffline_ = false;
     int topoffLevel_ = 0;          // index into the level steps (key 6)
